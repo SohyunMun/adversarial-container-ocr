@@ -1,4 +1,5 @@
 # External inputs and model artifacts
+/code/
 data/*
 !data/README.md
 models/*
