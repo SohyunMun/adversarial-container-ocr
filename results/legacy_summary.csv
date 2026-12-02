@@ -1,0 +1,2 @@
+method,cohort,samples,successes,success_rate_pct,mean_modified_pixels_success_only,total_seconds,mean_time_seconds_all_images,mean_time_seconds_success_only_recomputed
+JSMA,Front_OK,100,83,83.00,110.35,26083.27,260.83,284.82

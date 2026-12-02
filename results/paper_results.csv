@@ -1,0 +1,5 @@
+method,success_rate_pct,reported_mean_l2,reported_mean_modified_pixels,mean_time_seconds
+PGD,95.00,326.64,858.88,5.45
+JSMA,83.00,267.98,110.35,100.83
+Square,52.00,401.00,798.38,45.34
+ZOO,35.00,2350.00,498450.54,7223.45
