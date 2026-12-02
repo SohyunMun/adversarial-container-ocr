@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="270" viewBox="0 0 720 270" role="img">
+<title>Container OCR robustness: reported success rates</title>
+<desc>Values are from the published Table 1. No experiments were rerun.</desc>
+<rect width="720" height="270" fill="white"/>
+<g font-family="Arial, sans-serif" fill="#142231">
+<text x="24" y="36" font-weight="bold" font-size="23">Container OCR robustness</text>
+<text x="24" y="61" font-size="14">Reported success rate (%) ? Proceedings Table 1</text>
+<line x1="110" x2="110" y1="83" y2="224" stroke="#dce3e9"/>
+<text x="110" y="248" text-anchor="middle" font-size="13">0</text>
+<line x1="235" x2="235" y1="83" y2="224" stroke="#dce3e9"/>
+<text x="235" y="248" text-anchor="middle" font-size="13">25</text>
+<line x1="360" x2="360" y1="83" y2="224" stroke="#dce3e9"/>
+<text x="360" y="248" text-anchor="middle" font-size="13">50</text>
+<line x1="485" x2="485" y1="83" y2="224" stroke="#dce3e9"/>
+<text x="485" y="248" text-anchor="middle" font-size="13">75</text>
+<line x1="610" x2="610" y1="83" y2="224" stroke="#dce3e9"/>
+<text x="610" y="248" text-anchor="middle" font-size="13">100</text>
+<text x="92" y="105" text-anchor="end" font-size="15">PGD</text>
+<rect x="110" y="88" width="475" height="24" fill="#126c62"/>
+<text x="593" y="105" font-size="14">95%</text>
+<text x="92" y="139" text-anchor="end" font-size="15">JSMA</text>
+<rect x="110" y="122" width="415" height="24" fill="#126c62"/>
+<text x="533" y="139" font-size="14">83%</text>
+<text x="92" y="173" text-anchor="end" font-size="15">Square</text>
+<rect x="110" y="156" width="260" height="24" fill="#126c62"/>
+<text x="378" y="173" font-size="14">52%</text>
+<text x="92" y="207" text-anchor="end" font-size="15">ZOO</text>
+<rect x="110" y="190" width="175" height="24" fill="#126c62"/>
+<text x="293" y="207" font-size="14">35%</text>
+</g>
+</svg>
