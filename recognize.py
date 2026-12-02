@@ -1,53 +1,47 @@
-"""Evaluate clean local images with YOLOv4 and a CRNN SavedModel."""
+"""Evaluate clean local images with YOLOv4 and a CRNN."""
 
 import argparse
 import json
 from pathlib import Path
 
+from annotations import annotation_summary, labeled_images
 from evaluation import manifest_rows, ocr_summary
+from recognizer import ORIGINAL_SIZE, ctc_decode, load_original_weights, load_recognizer, read_settings
 
 
-def ctc_decode(indices, alphabet, blank_index):
-    if not 0 <= blank_index <= len(alphabet):
-        raise ValueError("The CTC blank index is outside the output alphabet.")
-    symbols = list(alphabet)
-    symbols.insert(blank_index, "")
-    prior = None
-    result = []
-    for index in indices:
-        if not 0 <= index < len(symbols):
-            raise ValueError("Class index is outside the supplied CTC alphabet.")
-        if index != prior:
-            result.append(symbols[index])
-        prior = index
-    return "".join(result)
-
-
-def detect_box(net, image, class_index, score_threshold, nms_threshold):
+def detect_boxes(net, image, classes, allowed, score_threshold, nms_threshold):
     import cv2
     import numpy as np
 
     height, width = image.shape[:2]
-    net.setInput(cv2.dnn.blobFromImage(image, 0.00392, (608, 608), swapRB=True, crop=False))
-    boxes, scores = [], []
+    net.setInput(cv2.dnn.blobFromImage(image, 1 / 255.0, (608, 608), swapRB=True, crop=False))
+    by_class = {kind: ([], []) for kind in sorted(allowed)}
     for output in net.forward(net.getUnconnectedOutLayersNames()):
         for detection in output:
-            classes = detection[5:]
-            best_class = int(np.argmax(classes))
-            score = float(classes[best_class])
-            if best_class == class_index and score > score_threshold:
+            scores = detection[5:]
+            index = int(np.argmax(scores))
+            kind = classes[index] if index < len(classes) else None
+            score = float(scores[index])
+            if kind in by_class and score > score_threshold:
                 cx, cy, w, h = detection[:4] * np.array([width, height, width, height])
                 x1, y1 = max(0, int(cx - w / 2)), max(0, int(cy - h / 2))
                 x2, y2 = min(width, int(cx + w / 2)), min(height, int(cy + h / 2))
                 if x2 > x1 and y2 > y1:
+                    boxes, confs = by_class[kind]
                     boxes.append([x1, y1, x2 - x1, y2 - y1])
-                    scores.append(score)
-    if not boxes:
-        return None
-    keep = np.asarray(cv2.dnn.NMSBoxes(boxes, scores, score_threshold, nms_threshold)).reshape(-1)
-    if not keep.size:
-        return None
-    return boxes[max(keep, key=lambda index: scores[index])]
+                    confs.append(score)
+    retained = []
+    for kind, (boxes, scores) in by_class.items():
+        if boxes:
+            keep = cv2.dnn.NMSBoxes(boxes, scores, score_threshold, nms_threshold)
+            retained.extend((kind, boxes[i], scores[i]) for i in np.asarray(keep, dtype=int).reshape(-1))
+    return sorted(retained, key=lambda row: -row[2])
+
+
+def detect_box(net, image, class_index, score_threshold, nms_threshold):
+    names = list(range(class_index + 1))
+    rows = detect_boxes(net, image, names, {class_index}, score_threshold, nms_threshold)
+    return rows[0][1] if rows else None
 
 
 def prepare_crop(image, box, width, height):
@@ -63,91 +57,101 @@ def prepare_crop(image, box, width, height):
     return np.expand_dims(gray.astype(np.float32) / 255.0, axis=(0, -1))
 
 
-def load_recognizer(path, settings):
-    import tensorflow as tf
+def load_image(path):
+    import cv2
+    import numpy as np
 
-    if not (path / "saved_model.pb").is_file():
-        raise FileNotFoundError(f"SavedModel file missing in {path}")
-    with tf.device("/CPU:0"):
-        model = tf.saved_model.load(str(path))
-    signature_name = settings.get("signature", "serving_default")
-    if signature_name not in model.signatures:
-        raise ValueError(f"SavedModel signature not found: {signature_name}")
-    signature = model.signatures[signature_name]
-    inputs = signature.structured_input_signature[1]
-    image_key = settings.get("image_key", "image")
-    label_key = settings.get("label_key", "label")
-    output_key = settings.get("output_key", "ctc_loss")
-    if image_key not in inputs or set(inputs) - {image_key, label_key}:
-        raise ValueError("SavedModel input signature does not match the configured image and label keys.")
+    raw = np.fromfile(path, dtype=np.uint8)
+    image = cv2.imdecode(raw, cv2.IMREAD_COLOR) if raw.size else None
+    if image is None:
+        raise ValueError("Failed to decode an image.")
+    return image
 
-    def recognize(crop):
-        import numpy as np
 
-        kwargs = {image_key: tf.convert_to_tensor(crop, dtype=inputs[image_key].dtype)}
-        if label_key in inputs:
-            kwargs[label_key] = tf.zeros((1, settings["max_label_length"]), dtype=inputs[label_key].dtype)
-        with tf.device("/CPU:0"):
-            outputs = signature(**kwargs)
-        if output_key not in outputs:
-            raise ValueError(f"SavedModel lacks output {output_key!r}.")
-        logits = outputs[output_key].numpy()
-        if logits.ndim != 3 or logits.shape[0] != 1 or logits.shape[2] != len(settings["alphabet"]) + 1:
-            raise ValueError("Expected batch-one CTC scores with one blank class and the configured alphabet.")
-        return ctc_decode(np.argmax(logits[0], axis=-1), settings["alphabet"], settings["blank_index"])
+def load_detector(config, weights, names):
+    import cv2
 
-    return recognize
+    for path in (config, weights, names):
+        if not path.is_file():
+            raise FileNotFoundError(f"YOLO file is missing: {path}")
+    classes = names.read_text(encoding="utf-8-sig").split()
+    if "BIC" not in classes:
+        raise ValueError("YOLO class names must include BIC.")
+    net = cv2.dnn.readNetFromDarknet(str(config), str(weights))
+    net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
+    net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+    return net, classes
 
 
 def evaluate(args):
-    import cv2
+    import tensorflow as tf
 
-    settings = json.loads(args.recognizer_config.read_text(encoding="utf-8"))
-    for key in ("width", "height", "blank_index", "alphabet"):
-        if key not in settings:
-            raise ValueError(f"Missing recognizer configuration key: {key}")
-    if any(type(settings[key]) is not int or settings[key] < 1 for key in ("width", "height")):
-        raise ValueError("Recognizer dimensions must be positive integers.")
-    alphabet = settings["alphabet"]
-    if not isinstance(alphabet, str) or not alphabet or len(set(alphabet)) != len(alphabet):
-        raise ValueError("Supply a nonempty alphabet of unique characters in training order.")
-    if type(settings["blank_index"]) is not int or not 0 <= settings["blank_index"] <= len(alphabet):
-        raise ValueError("The CTC blank index is outside the output alphabet.")
-    for path in (args.yolo_config, args.yolo_weights, args.yolo_names):
-        if not path.is_file():
-            raise FileNotFoundError(f"YOLO file is missing: {path}")
-    class_names = args.yolo_names.read_text(encoding="utf-8").split()
-    if "BIC" not in class_names:
-        raise ValueError("YOLO class names must include BIC.")
-    class_index = class_names.index("BIC")
-    net = cv2.dnn.readNetFromDarknet(str(args.yolo_config), str(args.yolo_weights))
-    recognize = load_recognizer(args.saved_model, settings)
+    devices = tf.config.list_physical_devices("GPU")
+    if args.device == "gpu" and not devices:
+        raise ValueError("TensorFlow does not see a GPU.")
+    device = "/GPU:0" if args.device != "cpu" and devices else "/CPU:0"
+    if args.legacy_weights:
+        width, height = ORIGINAL_SIZE
+        recognize = load_original_weights(args.legacy_weights, device)
+    else:
+        settings = read_settings(args.recognizer_config)
+        width, height = settings["width"], settings["height"]
+        recognize = load_recognizer(args.saved_model, settings, device)
+
+    net, names = load_detector(args.yolo_config, args.yolo_weights, args.yolo_names)
+
+    def detect(image, allowed):
+        return detect_boxes(net, image, names, allowed, args.score_threshold, args.nms_threshold)
+
+    def read_crop(image, box):
+        return recognize(prepare_crop(image, box, width, height))
+
+    if args.annotations:
+        labels = labeled_images(args.annotations, args.label_root or args.annotations, args.image_root)
+        return annotation_summary(
+            labels, load_image, lambda image: [
+                (kind, box) for kind, box, _ in detect(image, {"BIC", "TYPESIZE"})
+            ], read_crop, args.iou_threshold,
+        )
 
     def predictions():
         for filename, reference in manifest_rows(args.manifest, ("image", "reference")):
-            path = args.manifest.parent / filename
-            image = cv2.imread(str(path))
-            if image is None:
-                raise ValueError("Failed to load an image from the manifest.")
-            box = detect_box(net, image, class_index, args.score_threshold, args.nms_threshold)
-            prediction = "" if box is None else recognize(prepare_crop(image, box, settings["width"], settings["height"]))
-            yield reference, prediction
+            image = load_image(args.manifest.parent / filename)
+            rows = detect(image, {"BIC"})
+            yield reference, read_crop(image, rows[0][1]) if rows else ""
 
     return ocr_summary(predictions())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("manifest", "yolo-config", "yolo-weights", "yolo-names", "saved-model", "recognizer-config"):
+    for flag in ("yolo-config", "yolo-weights", "yolo-names"):
         parser.add_argument(f"--{flag}", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--manifest", type=Path)
+    inputs.add_argument("--annotations", type=Path)
+    models = parser.add_mutually_exclusive_group(required=True)
+    models.add_argument("--saved-model", type=Path)
+    models.add_argument("--legacy-weights", type=Path)
+    parser.add_argument("--recognizer-config", type=Path)
+    parser.add_argument("--label-root", type=Path)
+    parser.add_argument("--image-root", type=Path)
     parser.add_argument("--score-threshold", type=float, default=0.5)
     parser.add_argument("--nms-threshold", type=float, default=0.4)
+    parser.add_argument("--iou-threshold", type=float, default=0.5)
+    parser.add_argument("--device", choices=("cpu", "gpu", "auto"), default="cpu")
     args = parser.parse_args()
+    if args.annotations and not args.image_root:
+        parser.error("--annotations requires --image-root.")
+    if args.saved_model and not args.recognizer_config:
+        parser.error("--saved-model requires --recognizer-config.")
     if not all(0 < value < 1 for value in (args.score_threshold, args.nms_threshold)):
         parser.error("YOLO thresholds must be between zero and one.")
+    if not 0 < args.iou_threshold <= 1:
+        parser.error("IoU threshold must be in (0, 1].")
     try:
         print(json.dumps(evaluate(args), indent=2))
-    except (ValueError, TypeError, KeyError, OSError, ImportError) as error:
+    except (ValueError, TypeError, KeyError, OSError, ImportError, RuntimeError) as error:
         parser.error(str(error))
 
 
