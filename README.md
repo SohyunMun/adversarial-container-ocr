@@ -1,64 +1,37 @@
 # 컨테이너 OCR 강건성 평가 | Container OCR Robustness
 
-**2025년 스마트해운물류 × ICT 멘토링 공동 연구** · **한국정보처리학회 ACK 2025** · YOLOv4, OpenCV DNN, TensorFlow, CRNN
+컨테이너 영상에서 문자 영역을 찾고 문자열을 읽는 오프라인 파이프라인입니다. YOLOv4가 검출한 영역을 CRNN에 전달하며, 검출과 문자 인식을 따로 평가해 어느 단계에서 오류가 발생하는지 구분합니다. 2025년 스마트해운물류 × ICT 멘토링 공동 프로젝트로 진행했습니다.
 
-항만에서 촬영한 컨테이너 이미지의 입력 교란이 ISO 6346 코드 인식 성능에 미치는 영향을 분석했습니다. [학술대회 논문](https://kiss.kstudy.com/Detail/Ar?key=4210054)
+**기술 스택** · OpenCV DNN, YOLOv4, TensorFlow, CRNN, CTC, Matplotlib
 
-## 핵심 연구 내용
+## 검출부터 문자열까지
 
-- YOLOv4와 CRNN을 결합한 컨테이너 코드 검출 및 문자 인식 파이프라인 구축
-- 적대적 공격 기법별 인식 실패율, 교란 크기, 변경 픽셀 수 및 실행 시간 비교
-- 공격 효과와 이미지 변화량 사이의 trade-off 분석을 통한 OCR 모델의 취약점 평가
+영상 → YOLOv4 → BIC·TYPESIZE 영역 → 회전·리사이즈 → CRNN → CTC 디코딩
 
-## 연구 설정
+- `recognize.py`가 검출·영역 전처리를 담당합니다. `recognizer.py`의 CNN·BiLSTM이 문자 점수를 만들고 CTC가 문자열로 변환합니다. TensorFlow 체크포인트와 SavedModel을 지원합니다.
+- `annotations.py`는 클래스별 IoU 일대일 매칭으로 TP·FP·FN과 중복 검출, 평균 매칭 IoU를 계산합니다. `evaluation.py`는 Exact Match Rate, CER와 삽입·삭제·치환, 길이별 지표를 집계합니다.
+- JSON 라벨 모드는 매칭된 정답에서의 인식과 미검출을 포함한 전체 인식을 각각 보고합니다. 이미지 CSV(Manifest)와 예측 결과 CSV도 지원합니다.
 
-**데이터셋** [AI Hub 커넥티드 항만을 위한 물류 인프라 데이터](https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=523)
+[평가 방법과 모델 구조](docs/methodology.md) · [AI Hub 데이터 준비](data/README.md) · [모델 실행](models/README.md)
 
-크레인에서 촬영한 컨테이너 전면 이미지 31,161장을 대상으로 연구를 진행했으며, 기법별 비교 실험에는 무작위로 선택한 테스트 이미지 100장을 사용했습니다.
+## 실행과 결과
 
-**모델** YOLOv4 + CRNN (CNN, BiLSTM, CTC)
-
-```text
-컨테이너 영상 → YOLOv4 검출 → ROI 추출·전처리 → CRNN → CTC 디코딩
-```
-
-## 논문 실험 결과
-
-논문 Table 1의 실험 결과입니다.
-
-| 기법 | 공격 성공률 (%) | L2 | 변경 픽셀 수 | 시간 (초) |
-| --- | ---: | ---: | ---: | ---: |
-| PGD | 95.00 | 326.64 | 858.88 | 5.45 |
-| JSMA | 83.00 | 267.98 | 110.35 | 100.83 |
-| Square | 52.00 | 401.00 | 798.38 | 45.34 |
-| ZOO | 35.00 | 2,350.00 | 498,450.54 | 7,223.45 |
-
-![논문 표 1의 기법별 성공률](results/figures/paper_comparison.svg)
-
-논문 결과 표에서 PGD로 표시된 행의 성공률이 가장 높았으며, JSMA는 상대적으로 적은 픽셀을 변경하면서 83%의 성공률을 기록했습니다. 공격 성공률뿐 아니라 이미지의 변화량과 실행 시간도 함께 고려해야 함을 확인했습니다.
-
-실험 수치는 논문에 보고된 결과이며 현재 저장소에서 재실행한 결과는 아닙니다. 기법 표기와 별도 실행 시간의 집계 차이는 [실험 기록](results/README.md)에 정리했습니다.
-
-## 제공 기능과 실행 방법
-
-| 경로 | 역할 |
-| --- | --- |
-| `recognize.py`, `recognizer.py` | YOLOv4 검출과 CRNN 추론. 체크포인트 및 SavedModel 로딩 |
-| `annotations.py` | AI Hub JSON 라벨 처리, 일대일 IoU 매칭, 검출 Precision·Recall·F1 |
-| `evaluation.py` | 문자 인식 평가. Exact Match Rate, Character Error Rate, ISO Syntax Rate |
-| `results/` | 실험 결과 및 그래프 |
-
-Python **3.12**와 TensorFlow 2.20을 권장합니다. Windows CPU 환경에서 테스트했습니다. YOLOv4는 OpenCV DNN의 CPU를 사용하며, TensorFlow가 GPU를 인식하는 환경에서는 CRNN에 `--device gpu`를 지정할 수 있습니다.
+Python 3.12 및 TensorFlow 2.20 기준입니다. OpenCV DNN은 CPU에서 실행합니다. CRNN은 지원 환경에서 GPU를 지정할 수 있습니다.
 
 ```bash
 python -m pip install -r requirements.txt
 python recognize.py --help
+python analysis.py --figure outputs/ocr_analysis.png
 python -m unittest discover -s tests -v
 ```
 
-저장소는 모델 추론 및 CSV·JSON 기반 오프라인 평가를 제공합니다. 검증에는 합성 CRNN 체크포인트와 SavedModel을 사용했습니다. 실제 연구 가중치의 호환성은 미검증이며 모델 학습은 제공 범위 밖입니다. 데이터와 가중치는 별도로 준비합니다. [데이터 준비](data/README.md) · [모델 실행](models/README.md) · [평가 방법](docs/methodology.md)
+가상 박스와 문자열 40장 분량을 평가했습니다. BIC에 대응하는 가상 문자열의 CER는 매칭된 표본에서 10.4%, 미검출을 포함한 전체에서 24.9%였습니다. 두 집계는 분모가 다르며 결과는 검출기·인식기의 실제 정확도를 나타내지 않습니다. [평가 결과와 그래프](results/recognition_analysis.md) · [Notebook](notebooks/ocr_analysis.ipynb)
 
-## 연구 논문
+공동 프로젝트에서는 [AI Hub 커넥티드 항만을 위한 물류 인프라 데이터](https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=523)로 OCR의 입력 변화에 대한 강건성을 비교했습니다. [기존 집계 결과](results/README.md)
+
+## 프로젝트 성과
+
+2025년 스마트해운물류 × ICT 멘토링 공동 프로젝트의 컨테이너 코드 인식 강건성 평가를 한국정보처리학회 ACK 2025 논문집에 게재했습니다.
 
 **적대적 AI 공격 기반 ISO 컨테이너 코드 인식 보안성 강화 솔루션의 구현**
 

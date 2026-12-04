@@ -1,0 +1,7 @@
+scope,class,samples,precision,recall,f1,mean_matched_iou,tp,fp,fn,duplicates,exact_match_rate,character_error_rate,reference_characters,edit_distance,insertions,deletions,substitutions
+detection,BIC,40,0.825,0.825,0.825,0.9041255665155958,33,7,7,7,,,,,,,
+detection,TYPESIZE,40,0.8387096774193549,0.65,0.7323943661971831,0.8902549063839387,26,5,14,5,,,,,,,
+end_to_end,BIC,40,,,,,,,,,0.35,0.2488479262672811,217,54,8,41,5
+end_to_end,TYPESIZE,40,,,,,,,,,0.3,0.445859872611465,157,70,8,59,3
+matched_only,BIC,33,,,,,,,,,0.42424242424242425,0.1043956043956044,182,19,8,6,5
+matched_only,TYPESIZE,26,,,,,,,,,0.46153846153846156,0.13861386138613863,101,14,8,3,3

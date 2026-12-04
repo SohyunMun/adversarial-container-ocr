@@ -1,0 +1,289 @@
+{
+  "images": 40,
+  "iou_threshold": 0.5,
+  "detection": {
+    "tp": 59,
+    "fp": 12,
+    "fn": 21,
+    "precision": 0.8309859154929577,
+    "recall": 0.7375,
+    "f1": 0.7814569536423841,
+    "truth_count": 80,
+    "duplicates": 12,
+    "mean_matched_iou": 0.8980130722202893,
+    "by_class": {
+      "BIC": {
+        "tp": 33,
+        "fp": 7,
+        "fn": 7,
+        "precision": 0.825,
+        "recall": 0.825,
+        "f1": 0.825,
+        "truth_count": 40,
+        "duplicates": 7,
+        "mean_matched_iou": 0.9041255665155958
+      },
+      "TYPESIZE": {
+        "tp": 26,
+        "fp": 5,
+        "fn": 14,
+        "precision": 0.8387096774193549,
+        "recall": 0.65,
+        "f1": 0.7323943661971831,
+        "truth_count": 40,
+        "duplicates": 5,
+        "mean_matched_iou": 0.8902549063839387
+      }
+    }
+  },
+  "recognition": {
+    "BIC": {
+      "samples": 40,
+      "exact_match_rate": 0.35,
+      "character_error_rate": 0.2488479262672811,
+      "iso_syntax_rate": 0.0,
+      "reference_characters": 217,
+      "edit_distance": 54,
+      "insertions": 8,
+      "deletions": 41,
+      "substitutions": 5,
+      "by_reference_length": {
+        "3": {
+          "samples": 9,
+          "exact_match_rate": 0.1111111111111111,
+          "character_error_rate": 0.5185185185185185,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 27,
+          "edit_distance": 14,
+          "insertions": 2,
+          "deletions": 9,
+          "substitutions": 3
+        },
+        "4": {
+          "samples": 4,
+          "exact_match_rate": 0.5,
+          "character_error_rate": 0.125,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 16,
+          "edit_distance": 2,
+          "insertions": 2,
+          "deletions": 0,
+          "substitutions": 0
+        },
+        "5": {
+          "samples": 10,
+          "exact_match_rate": 0.4,
+          "character_error_rate": 0.2,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 50,
+          "edit_distance": 10,
+          "insertions": 1,
+          "deletions": 7,
+          "substitutions": 2
+        },
+        "6": {
+          "samples": 3,
+          "exact_match_rate": 0.3333333333333333,
+          "character_error_rate": 0.3888888888888889,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 18,
+          "edit_distance": 7,
+          "insertions": 1,
+          "deletions": 6,
+          "substitutions": 0
+        },
+        "7": {
+          "samples": 6,
+          "exact_match_rate": 0.16666666666666666,
+          "character_error_rate": 0.2619047619047619,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 42,
+          "edit_distance": 11,
+          "insertions": 1,
+          "deletions": 10,
+          "substitutions": 0
+        },
+        "8": {
+          "samples": 8,
+          "exact_match_rate": 0.625,
+          "character_error_rate": 0.15625,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 64,
+          "edit_distance": 10,
+          "insertions": 1,
+          "deletions": 9,
+          "substitutions": 0
+        }
+      }
+    },
+    "TYPESIZE": {
+      "samples": 40,
+      "exact_match_rate": 0.3,
+      "character_error_rate": 0.445859872611465,
+      "reference_characters": 157,
+      "edit_distance": 70,
+      "insertions": 8,
+      "deletions": 59,
+      "substitutions": 3,
+      "by_reference_length": {
+        "3": {
+          "samples": 12,
+          "exact_match_rate": 0.5,
+          "character_error_rate": 0.3888888888888889,
+          "reference_characters": 36,
+          "edit_distance": 14,
+          "insertions": 1,
+          "deletions": 13,
+          "substitutions": 0
+        },
+        "4": {
+          "samples": 19,
+          "exact_match_rate": 0.2631578947368421,
+          "character_error_rate": 0.42105263157894735,
+          "reference_characters": 76,
+          "edit_distance": 32,
+          "insertions": 5,
+          "deletions": 26,
+          "substitutions": 1
+        },
+        "5": {
+          "samples": 9,
+          "exact_match_rate": 0.1111111111111111,
+          "character_error_rate": 0.5333333333333333,
+          "reference_characters": 45,
+          "edit_distance": 24,
+          "insertions": 2,
+          "deletions": 20,
+          "substitutions": 2
+        }
+      }
+    }
+  },
+  "recognition_matched": {
+    "BIC": {
+      "samples": 33,
+      "exact_match_rate": 0.42424242424242425,
+      "character_error_rate": 0.1043956043956044,
+      "iso_syntax_rate": 0.0,
+      "reference_characters": 182,
+      "edit_distance": 19,
+      "insertions": 8,
+      "deletions": 6,
+      "substitutions": 5,
+      "by_reference_length": {
+        "3": {
+          "samples": 6,
+          "exact_match_rate": 0.16666666666666666,
+          "character_error_rate": 0.2777777777777778,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 18,
+          "edit_distance": 5,
+          "insertions": 2,
+          "deletions": 0,
+          "substitutions": 3
+        },
+        "4": {
+          "samples": 4,
+          "exact_match_rate": 0.5,
+          "character_error_rate": 0.125,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 16,
+          "edit_distance": 2,
+          "insertions": 2,
+          "deletions": 0,
+          "substitutions": 0
+        },
+        "5": {
+          "samples": 9,
+          "exact_match_rate": 0.4444444444444444,
+          "character_error_rate": 0.1111111111111111,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 45,
+          "edit_distance": 5,
+          "insertions": 1,
+          "deletions": 2,
+          "substitutions": 2
+        },
+        "6": {
+          "samples": 2,
+          "exact_match_rate": 0.5,
+          "character_error_rate": 0.08333333333333333,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 12,
+          "edit_distance": 1,
+          "insertions": 1,
+          "deletions": 0,
+          "substitutions": 0
+        },
+        "7": {
+          "samples": 5,
+          "exact_match_rate": 0.2,
+          "character_error_rate": 0.11428571428571428,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 35,
+          "edit_distance": 4,
+          "insertions": 1,
+          "deletions": 3,
+          "substitutions": 0
+        },
+        "8": {
+          "samples": 7,
+          "exact_match_rate": 0.7142857142857143,
+          "character_error_rate": 0.03571428571428571,
+          "iso_syntax_rate": 0.0,
+          "reference_characters": 56,
+          "edit_distance": 2,
+          "insertions": 1,
+          "deletions": 1,
+          "substitutions": 0
+        }
+      }
+    },
+    "TYPESIZE": {
+      "samples": 26,
+      "exact_match_rate": 0.46153846153846156,
+      "character_error_rate": 0.13861386138613863,
+      "reference_characters": 101,
+      "edit_distance": 14,
+      "insertions": 8,
+      "deletions": 3,
+      "substitutions": 3,
+      "by_reference_length": {
+        "3": {
+          "samples": 8,
+          "exact_match_rate": 0.75,
+          "character_error_rate": 0.08333333333333333,
+          "reference_characters": 24,
+          "edit_distance": 2,
+          "insertions": 1,
+          "deletions": 1,
+          "substitutions": 0
+        },
+        "4": {
+          "samples": 13,
+          "exact_match_rate": 0.38461538461538464,
+          "character_error_rate": 0.15384615384615385,
+          "reference_characters": 52,
+          "edit_distance": 8,
+          "insertions": 5,
+          "deletions": 2,
+          "substitutions": 1
+        },
+        "5": {
+          "samples": 5,
+          "exact_match_rate": 0.2,
+          "character_error_rate": 0.16,
+          "reference_characters": 25,
+          "edit_distance": 4,
+          "insertions": 2,
+          "deletions": 0,
+          "substitutions": 2
+        }
+      }
+    }
+  },
+  "data_kind": "synthetic_boxes_and_strings",
+  "seed": 43,
+  "opencv_version": "5.1.0",
+  "executed_at": "2026-12-04T07:45:55.146498+00:00"
+}
