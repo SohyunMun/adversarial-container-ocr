@@ -6,4 +6,4 @@
 - **JSON 모드** — `--annotations data/labels/Container/Crane/Front --label-root data/labels --image-root data/images`를 지정합니다. 라벨 루트 기준 상대 경로가 같은 이미지를 찾습니다. `annotations[].bbox`에서 BIC 또는 TYPESIZE의 `points` 네 점과 `text`를 읽습니다.
 - **예측 CSV 모드** — `evaluation.py`에 `reference,prediction` CSV를 전달합니다. 빈 예측은 미인식으로 계산합니다.
 
-논문은 Container/Crane/Front 이미지 31,161장과 무작위 테스트 100장을 보고합니다. 보관된 JSMA 로그의 `Front_OK` 표본과 논문 테스트의 정확한 대응은 확인되지 않았습니다. 원본 이미지, 전사값과 상세 로그는 저장소 밖에 보관합니다.
+논문은 Container/Crane/Front 이미지 31,161장과 무작위 테스트 100장을 보고합니다. 별도 JSMA 실험의 `Front_OK` 표본과 논문 테스트의 정확한 대응은 확인되지 않았습니다. 원본 이미지, 전사값과 상세 로그는 저장소 밖에 둡니다.

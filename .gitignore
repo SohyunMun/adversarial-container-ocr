@@ -1,4 +1,4 @@
-# External inputs and model artifacts
+# 외부 데이터와 모델 파일
 /code/
 data/*
 !data/README.md
@@ -29,7 +29,7 @@ variables/
 !requirements.txt
 *.csv
 !results/paper_results.csv
-!results/legacy_summary.csv
+!results/jsma_timing_summary.csv
 *.png
 *.jpg
 *.jpeg
@@ -40,7 +40,7 @@ variables/
 *.svg
 !results/figures/paper_comparison.svg
 
-# Local environment
+# 로컬 실행 환경
 .venv/
 venv/
 __pycache__/

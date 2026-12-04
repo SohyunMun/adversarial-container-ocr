@@ -1,11 +1,13 @@
-# Results provenance
+# 컨테이너 OCR 강건성 실험 결과
 
-| File | Source | Cohort |
-| --- | --- | --- |
-| `paper_results.csv` | KIPS_C2025B0164 Table 1 | 100 randomly sampled test images in Section 4 |
-| `legacy_summary.csv` | `jsma_attack_result/summary.txt` plus an aggregate from `per_image_log.csv` | 100 `Front_OK` images, 83 successes |
-| `figures/paper_comparison.svg` | Table 1 success-rate column | Historical figure generated from the CSV |
+논문은 크레인에서 촬영한 컨테이너 전면 영상에서 무작위로 뽑은 테스트 영상 100장을 비교합니다. 실험 설명에는 FGSM이, 표 1에는 PGD가 쓰였습니다. 대응 관계는 확인되지 않아 [결과 CSV](paper_results.csv)와 [성공률 그래프](figures/paper_comparison.svg)는 표의 명칭을 따릅니다. [학술대회 논문](https://kiss.kstudy.com/Detail/Ar?key=4210054)
 
-Table 1 gives success rates as percentages. The second header states that perturbation, modified pixels and timing averages refer to successful samples. Perturbation is described as L2. The prose also labels its pixel count L1, and the implementation-level counting unit remains unverified.
+표 1에서 PGD로 표시된 행의 성공률은 95%, JSMA는 83%였습니다. JSMA는 평균 변경 픽셀 수 110.35로 비교 기법 중 가장 적었습니다. 표의 교란 크기(L2), 변경 픽셀 수와 실행 시간은 성공 표본 평균으로 표기되어 있습니다. 본문은 픽셀 수를 L1으로도 표현하며 구현상의 집계 단위는 확인되지 않았습니다.
 
-The legacy JSMA summary gives 110.35 modified pixels for successful images. Its total time of 26,083.27 s across 100 images implies 260.83 s per image after rounding. Aggregating the 83 success rows in the matching per-image log gives 284.82 s, so the success-only filter alone does not account for Table 1's 100.83 s. The log's rounded per-image timings sum to within 0.01 s of the stored total. The sources do not establish a common timer, environment or test cohort. The clean `RecogResult` log was not pooled with the benchmark.
+| JSMA 실행 시간 집계 | 평균 |
+| --- | ---: |
+| 논문 표 1 | 100.83초 |
+| 별도 실험 전체 100장 | 260.83초 |
+| 별도 실험 성공 표본 83장 | 284.82초 |
+
+[별도 실험 집계](jsma_timing_summary.csv)의 총 실행 시간은 26,083.27초였습니다. 성공 표본만 집계해도 논문 수치와의 차이가 남습니다. 측정 환경과 표본이 같은지 확인되지 않아 직접 비교하기 어렵습니다. [검출과 인식 지표](../docs/methodology.md)

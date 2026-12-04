@@ -12,36 +12,36 @@
 
 ## 연구 설정
 
-**Dataset:** [AI Hub 커넥티드 항만을 위한 물류 인프라 데이터](https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=523)
+**데이터셋** [AI Hub 커넥티드 항만을 위한 물류 인프라 데이터](https://aihub.or.kr/aihubdata/data/view.do?dataSetSn=523)
 
 크레인에서 촬영한 컨테이너 전면 이미지 31,161장을 대상으로 연구를 진행했으며, 기법별 비교 실험에는 무작위로 선택한 테스트 이미지 100장을 사용했습니다.
 
-**Model:** YOLOv4 + CRNN (CNN, BiLSTM, CTC)
+**모델** YOLOv4 + CRNN (CNN, BiLSTM, CTC)
 
 ```text
-Container image → YOLOv4 → ROI extraction & preprocessing → CRNN → Container code
+컨테이너 영상 → YOLOv4 검출 → ROI 추출·전처리 → CRNN → CTC 디코딩
 ```
 
 ## 논문 실험 결과
 
 논문 Table 1의 실험 결과입니다.
 
-| Method | Attack success rate (%) | L2 | Modified pixels | Time (s) |
+| 기법 | 공격 성공률 (%) | L2 | 변경 픽셀 수 | 시간 (초) |
 | --- | ---: | ---: | ---: | ---: |
 | PGD | 95.00 | 326.64 | 858.88 | 5.45 |
 | JSMA | 83.00 | 267.98 | 110.35 | 100.83 |
 | Square | 52.00 | 401.00 | 798.38 | 45.34 |
 | ZOO | 35.00 | 2,350.00 | 498,450.54 | 7,223.45 |
 
-![Attack success rate](results/figures/paper_comparison.svg)
+![논문 표 1의 기법별 성공률](results/figures/paper_comparison.svg)
 
 논문 결과 표에서 PGD로 표시된 행의 성공률이 가장 높았으며, JSMA는 상대적으로 적은 픽셀을 변경하면서 83%의 성공률을 기록했습니다. 공격 성공률뿐 아니라 이미지의 변화량과 실행 시간도 함께 고려해야 함을 확인했습니다.
 
-실험 수치는 논문에 보고된 결과이며 현재 저장소에서 재실행한 결과는 아닙니다. 기법 표기 및 보관 로그와의 차이는 [실험 기록](results/README.md)에 정리했습니다.
+실험 수치는 논문에 보고된 결과이며 현재 저장소에서 재실행한 결과는 아닙니다. 기법 표기와 별도 실행 시간의 집계 차이는 [실험 기록](results/README.md)에 정리했습니다.
 
 ## 제공 기능과 실행 방법
 
-| File | Description |
+| 경로 | 역할 |
 | --- | --- |
 | `recognize.py`, `recognizer.py` | YOLOv4 검출과 CRNN 추론. 체크포인트 및 SavedModel 로딩 |
 | `annotations.py` | AI Hub JSON 라벨 처리, 일대일 IoU 매칭, 검출 Precision·Recall·F1 |
