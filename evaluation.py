@@ -13,35 +13,51 @@ def normalize(text):
     return "".join(text.upper().split())
 
 
-def edit_distance(reference, prediction):
-    row = list(range(len(prediction) + 1))
+def edit_counts(reference, prediction):
+    """최소 비용이 같으면 대각선, 삭제, 삽입 순으로 선택합니다."""
+    row = [(j, 0, 0) for j in range(len(prediction) + 1)]
     for i, a in enumerate(reference, 1):
-        next_row = [i]
+        next_row = [(0, i, 0)]
         for j, b in enumerate(prediction, 1):
-            next_row.append(min(row[j] + 1, next_row[-1] + 1, row[j - 1] + (a != b)))
+            ins, delete, sub = row[j - 1]
+            diagonal = (ins, delete, sub + (a != b))
+            ins, delete, sub = row[j]
+            deletion = (ins, delete + 1, sub)
+            ins, delete, sub = next_row[-1]
+            insertion = (ins + 1, delete, sub)
+            next_row.append(min((diagonal, deletion, insertion), key=sum))
         row = next_row
-    return row[-1]
+    return dict(zip(("insertions", "deletions", "substitutions"), row[-1]))
+
+
+def edit_distance(reference, prediction):
+    return sum(edit_counts(reference, prediction).values())
 
 
 def ocr_summary(pairs):
-    count = exact = formatted = edits = reference_characters = 0
+    def summarize(rows):
+        edits = {key: sum(row[3][key] for row in rows) for key in ("insertions", "deletions", "substitutions")}
+        characters = sum(row[0] for row in rows)
+        return {"samples": len(rows), "exact_match_rate": sum(row[1] for row in rows) / len(rows),
+                "character_error_rate": sum(edits.values()) / characters,
+                "iso_syntax_rate": sum(row[2] for row in rows) / len(rows),
+                "reference_characters": characters, "edit_distance": sum(edits.values()), **edits}
+
+    from collections import defaultdict
+
+    by_length = defaultdict(list)
     for reference, prediction in pairs:
         reference, prediction = normalize(reference), normalize(prediction)
         if not reference:
-            raise ValueError("Every row needs a nonempty truth label.")
-        count += 1
-        exact += reference == prediction
-        formatted += CODE_PATTERN.fullmatch(prediction) is not None
-        edits += edit_distance(reference, prediction)
-        reference_characters += len(reference)
-    if not count:
-        raise ValueError("No labeled observations.")
-    return {
-        "samples": count,
-        "exact_match_rate": exact / count,
-        "character_error_rate": edits / reference_characters,
-        "iso_syntax_rate": formatted / count,
-    }
+            raise ValueError("정답에는 비어 있지 않은 문자열이 필요합니다.")
+        by_length[len(reference)].append((len(reference), reference == prediction,
+                                         CODE_PATTERN.fullmatch(prediction) is not None,
+                                         edit_counts(reference, prediction)))
+    if not by_length:
+        raise ValueError("라벨이 있는 표본이 없습니다.")
+    report = summarize([row for group in by_length.values() for row in group])
+    report["by_reference_length"] = {length: summarize(rows) for length, rows in sorted(by_length.items())}
+    return report
 
 
 def manifest_rows(path, fields):

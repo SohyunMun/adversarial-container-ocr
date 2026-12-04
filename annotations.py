@@ -2,6 +2,7 @@
 
 import json
 import math
+from collections import Counter, defaultdict
 
 from evaluation import ocr_summary
 
@@ -58,7 +59,7 @@ def polygon_iou(first, second):
     return max(0.0, min(1.0, intersection / union)) if union > 0 else 0.0
 
 
-def match_boxes(truth, detections, minimum_iou):
+def qualifying_overlaps(truth, detections, minimum_iou):
     scores = []
     for ti, (truth_class, points, _) in enumerate(truth):
         for di, (found_class, (x, y, w, h)) in enumerate(detections):
@@ -67,6 +68,10 @@ def match_boxes(truth, detections, minimum_iou):
                 overlap = polygon_iou(points, box)
                 if overlap >= minimum_iou:
                     scores.append((overlap, ti, di))
+    return scores
+
+
+def assign_matches(scores):
     used_truth, used_detections, matches = set(), set(), {}
     for overlap, ti, di in sorted(scores, key=lambda value: (-value[0], value[1], value[2])):
         if ti not in used_truth and di not in used_detections:
@@ -74,6 +79,10 @@ def match_boxes(truth, detections, minimum_iou):
             used_truth.add(ti)
             used_detections.add(di)
     return matches
+
+
+def match_boxes(truth, detections, minimum_iou):
+    return assign_matches(qualifying_overlaps(truth, detections, minimum_iou))
 
 
 def detection_summary(true_positives, false_positives, false_negatives):
@@ -87,35 +96,55 @@ def detection_summary(true_positives, false_positives, false_negatives):
 
 
 def annotation_summary(images, load_image, detect, read_crop, minimum_iou):
-    tp = fp = fn = count = 0
-    overlap_sum = 0.0
-    pairs = {"BIC": [], "TYPESIZE": []}
+    count = 0
+    truth_counts, found_counts, duplicates = Counter(), Counter(), Counter()
+    overlaps, pairs, matched_pairs = defaultdict(list), defaultdict(list), defaultdict(list)
     for path, truth in images:
         image = load_image(path)
         detections = detect(image)
-        matches = match_boxes(truth, detections, minimum_iou)
-        tp += len(matches)
-        fp += len(detections) - len(matches)
-        fn += len(truth) - len(matches)
+        scores = qualifying_overlaps(truth, detections, minimum_iou)
+        matches = assign_matches(scores)
+        used = {di for di, _ in matches.values()}
+        duplicate_indices = {di for _, ti, di in scores if ti in matches and di not in used}
+        duplicates.update(detections[di][0] for di in duplicate_indices)
+        truth_counts.update(kind for kind, _, _ in truth)
+        found_counts.update(kind for kind, _ in detections)
         count += 1
         for i, (kind, _, text) in enumerate(truth):
             prediction = ""
             if i in matches:
                 di, overlap = matches[i]
-                overlap_sum += overlap
+                overlaps[kind].append(overlap)
                 prediction = read_crop(image, detections[di][1])
+                matched_pairs[kind].append((text, prediction))
             pairs[kind].append((text, prediction))
-    if not any(pairs.values()):
-        raise ValueError("No BIC or TYPESIZE labels found.")
-    recognition = {}
-    for kind, rows in pairs.items():
-        if rows:
-            report = ocr_summary(rows)
+    if not pairs:
+        raise ValueError("BIC 또는 TYPESIZE 라벨이 필요합니다.")
+
+    def stats(tp, found, truth_count, ious, duplicate_count):
+        return {**detection_summary(tp, found - tp, truth_count - tp),
+                "truth_count": truth_count, "duplicates": duplicate_count,
+                "mean_matched_iou": sum(ious) / tp if tp else None}
+
+    classes = sorted(truth_counts.keys() | found_counts.keys())
+    by_class = {kind: stats(len(overlaps[kind]), found_counts[kind], truth_counts[kind],
+                            overlaps[kind], duplicates[kind]) for kind in classes}
+    all_ious = [iou for values in overlaps.values() for iou in values]
+
+    def recognize(rows):
+        report = {}
+        for kind, values in rows.items():
+            summary = ocr_summary(values)
             if kind != "BIC":
-                del report["iso_syntax_rate"]
-            recognition[kind] = report
+                summary.pop("iso_syntax_rate")
+                for length in summary["by_reference_length"].values():
+                    length.pop("iso_syntax_rate")
+            report[kind] = summary
+        return report
+
     return {
         "images": count, "iou_threshold": minimum_iou,
-        "detection": {**detection_summary(tp, fp, fn), "mean_matched_iou": overlap_sum / tp if tp else None},
-        "recognition": recognition,
+        "detection": {**stats(len(all_ious), sum(found_counts.values()), sum(truth_counts.values()),
+                              all_ious, sum(duplicates.values())), "by_class": by_class},
+        "recognition": recognize(pairs), "recognition_matched": recognize(matched_pairs),
     }
