@@ -2,3 +2,4 @@ numpy>=1.26,<3
 opencv-python-headless>=4.8,<6
 tensorflow==2.20.*
 tf-keras==2.20.*
+matplotlib>=3.8,<4
