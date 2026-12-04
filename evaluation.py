@@ -1,4 +1,4 @@
-"""Report aggregate OCR accuracy from a local labeled manifest."""
+"""정답과 예측 문자열로 문자 인식 성능을 집계합니다."""
 
 import argparse
 import csv

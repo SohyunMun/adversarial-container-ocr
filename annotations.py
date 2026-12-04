@@ -1,4 +1,4 @@
-"""AI Hub annotation pairing and independent one-to-one localization metrics."""
+"""AI Hub 라벨을 이미지와 연결하고 일대일 IoU 매칭으로 검출을 평가합니다."""
 
 import json
 import math

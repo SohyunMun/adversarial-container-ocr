@@ -1,4 +1,4 @@
-"""Evaluate clean local images with YOLOv4 and a CRNN."""
+"""로컬 이미지에서 YOLOv4 검출과 CRNN 문자 인식을 평가합니다."""
 
 import argparse
 import json
@@ -88,7 +88,7 @@ def evaluate(args):
 
     devices = tf.config.list_physical_devices("GPU")
     if args.device == "gpu" and not devices:
-        raise ValueError("TensorFlow does not see a GPU.")
+        raise ValueError("TensorFlow가 GPU를 인식하지 못했습니다.")
     device = "/GPU:0" if args.device != "cpu" and devices else "/CPU:0"
     if args.legacy_weights:
         width, height = ORIGINAL_SIZE
@@ -142,13 +142,13 @@ def main():
     parser.add_argument("--device", choices=("cpu", "gpu", "auto"), default="cpu")
     args = parser.parse_args()
     if args.annotations and not args.image_root:
-        parser.error("--annotations requires --image-root.")
+        parser.error("--annotations에는 --image-root가 필요합니다.")
     if args.saved_model and not args.recognizer_config:
-        parser.error("--saved-model requires --recognizer-config.")
+        parser.error("--saved-model에는 --recognizer-config가 필요합니다.")
     if not all(0 < value < 1 for value in (args.score_threshold, args.nms_threshold)):
-        parser.error("YOLO thresholds must be between zero and one.")
+        parser.error("YOLO 임계값은 0과 1 사이여야 합니다.")
     if not 0 < args.iou_threshold <= 1:
-        parser.error("IoU threshold must be in (0, 1].")
+        parser.error("IoU 임계값은 0보다 크고 1 이하여야 합니다.")
     try:
         print(json.dumps(evaluate(args), indent=2))
     except (ValueError, TypeError, KeyError, OSError, ImportError, RuntimeError) as error:

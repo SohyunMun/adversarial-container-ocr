@@ -1,4 +1,4 @@
-"""Original CRNN architecture and adapters for local OCR scores."""
+"""CRNN 모델과 CTC 디코딩, TensorFlow 모델 로딩."""
 
 import json
 from pathlib import Path
@@ -31,7 +31,7 @@ def decode_original(scores):
     if scores.ndim != 3 or scores.shape[-1] != len(ORIGINAL_SYMBOLS) or not np.isfinite(scores).all():
         raise ValueError("Expected finite CRNN scores with shape (batch, time, 38).")
     blank = len(ORIGINAL_SYMBOLS) - 1
-    # The original decoder truncated the CTC index sequence before removing unknowns.
+    # 체크포인트의 디코딩 규칙을 따라 길이를 제한한 뒤 OOV를 제거합니다.
     def decode_row(row):
         run_starts = np.r_[True, row[1:] != row[:-1]] if row.size else np.empty(0, dtype=bool)
         indices = row[run_starts]
@@ -42,7 +42,7 @@ def decode_original(scores):
 
 
 def build_crnn():
-    """Return the four-input loss graph and its image-only dense2 projection."""
+    """4입력 CTC 학습 그래프와 영상만 받는 dense2 추론 모델을 구성합니다."""
     import tf_keras as keras
 
     layers = keras.layers
@@ -106,6 +106,28 @@ def read_settings(path):
     return settings
 
 
+def select_score_output(outputs, settings):
+    """SavedModel의 학습 손실과 문자별 점수를 출력 형태로 구분합니다."""
+    expected_classes = len(settings["alphabet"]) + 1
+
+    def compatible(shape):
+        return shape.rank == 3 and shape[0] in (None, 1) and shape[-1] in (None, expected_classes)
+
+    configured = settings.get("output_key")
+    if configured is not None:
+        if configured not in outputs:
+            raise ValueError(f"SavedModel에 {configured!r} 출력이 없습니다.")
+        shape = outputs[configured].shape
+        if shape.rank is not None and not compatible(shape):
+            raise ValueError(f"SavedModel 출력 {configured!r}은 (1, time, {expected_classes}) 문자 점수여야 합니다.")
+        return configured
+
+    candidates = [key for key, value in outputs.items() if compatible(value.shape)]
+    if len(candidates) == 1:
+        return candidates[0]
+    raise ValueError("문자 점수 출력을 하나로 결정할 수 없습니다. output_key에 출력 키를 지정하세요.")
+
+
 def load_recognizer(path, settings, device="/CPU:0"):
     import numpy as np
     import tensorflow as tf
@@ -121,11 +143,9 @@ def load_recognizer(path, settings, device="/CPU:0"):
     inputs = signature.structured_input_signature[1]
     image_key = settings.get("image_key", "image")
     label_key = settings.get("label_key", "label")
-    output_key = settings.get("output_key", "ctc_loss")
     if image_key not in inputs or set(inputs) - {image_key, label_key}:
         raise ValueError("SavedModel input signature does not match the configured image and label keys.")
-    if output_key not in signature.structured_outputs:
-        raise ValueError(f"SavedModel lacks output {output_key!r}.")
+    output_key = select_score_output(signature.structured_outputs, settings)
     max_length = settings.get("max_label_length")
     if label_key in inputs and (type(max_length) is not int or max_length < 1):
         raise ValueError("A positive max_label_length is required by this SavedModel.")

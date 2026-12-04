@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from annotations import annotation_summary, labeled_images, read_annotations
-from recognizer import ORIGINAL_SYMBOLS, build_crnn, decode_original, load_original_weights, load_recognizer
+from recognizer import ORIGINAL_SYMBOLS, build_crnn, decode_original, load_original_weights, load_recognizer, select_score_output
 
 HAS_CV = all(importlib.util.find_spec(name) for name in ("cv2", "numpy"))
 HAS_TF = all(importlib.util.find_spec(name) for name in ("tensorflow", "tf_keras"))
@@ -90,15 +90,29 @@ class CrnnTests(unittest.TestCase):
 
             @tf.function(input_signature=[tf.TensorSpec((1, 4, 4, 1), tf.float32)])
             def predict(self, image):
-                return {"scores": self.scores + tf.reduce_sum(image) * 0}
+                return {"scores": self.scores + tf.reduce_sum(image) * 0, "ctc_loss": tf.zeros((1, 1))}
 
         with tempfile.TemporaryDirectory() as directory:
             fixture = Fixture()
             tf.saved_model.save(fixture, directory, signatures={"serving_default": fixture.predict})
             recognize = load_recognizer(Path(directory), {
-                "alphabet": "AB", "blank_index": 2, "output_key": "scores",
+                "alphabet": "AB", "blank_index": 2,
             })
             self.assertEqual(recognize(np.zeros((1, 4, 4, 1), dtype=np.float32)), "A")
+
+    def test_score_output_requires_explicit_selection_when_ambiguous(self):
+        import tensorflow as tf
+
+        outputs = {
+            "scores_a": tf.TensorSpec((1, None, 3), tf.float32),
+            "scores_b": tf.TensorSpec((None, None, 3), tf.float32),
+            "ctc_loss": tf.TensorSpec((1, 1), tf.float32),
+        }
+        with self.assertRaisesRegex(ValueError, "output_key"):
+            select_score_output(outputs, {"alphabet": "AB"})
+        with self.assertRaisesRegex(ValueError, "문자 점수"):
+            select_score_output(outputs, {"alphabet": "AB", "output_key": "ctc_loss"})
+        self.assertEqual(select_score_output(outputs, {"alphabet": "AB", "output_key": "scores_b"}), "scores_b")
 
     def test_original_topology_and_synthetic_checkpoint(self):
         import numpy as np
