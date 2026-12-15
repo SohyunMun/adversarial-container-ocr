@@ -1,4 +1,5 @@
 import importlib.util
+import csv
 import json
 import tempfile
 import unittest
@@ -31,6 +32,45 @@ class AnnotationTests(unittest.TestCase):
             self.assertTrue(cv2.imwrite(str(image), np.zeros((24, 24, 3), dtype=np.uint8)))
             rows = list(labeled_images(paths[0], paths[0].parent, paths[1].parent))
             self.assertEqual(rows, [(image, read_annotations(label))])
+
+    def test_annotation_report_counts_invalid_and_unavailable_inputs_separately(self):
+        import cv2
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            label_root, image_root = root / "labels", root / "images"
+            label_root.mkdir()
+            image_root.mkdir()
+            document = {"annotations": [
+                {"bbox": {"classid": "BIC", "points": BOX, "text": "ABC"}},
+            ]}
+            (label_root / "valid.json").write_text(json.dumps(document), encoding="utf-8")
+            (label_root / "broken.json").write_text("{", encoding="utf-8")
+            (label_root / "corrupt.json").write_text(json.dumps(document), encoding="utf-8")
+            (label_root / "orphan.json").write_text(json.dumps(document), encoding="utf-8")
+            self.assertTrue(cv2.imwrite(str(image_root / "valid.png"), np.zeros((24, 24, 3), np.uint8)))
+            (image_root / "broken.png").write_text("not an image", encoding="utf-8")
+            (image_root / "corrupt.png").write_text("not an image", encoding="utf-8")
+            self.assertTrue(cv2.imwrite(str(image_root / "no-label.png"), np.zeros((24, 24, 3), np.uint8)))
+
+            rows = labeled_images(label_root, label_root, image_root, strict=False)
+
+            def load_image(path):
+                if path.name == "corrupt.png":
+                    raise ValueError("decode failed")
+                return np.zeros((24, 24, 3), dtype=np.uint8)
+
+            report = annotation_summary(rows, load_image, lambda _: [], lambda *_: "", .5)
+
+            self.assertEqual(report["processing"]["images_seen"], 5)
+            self.assertEqual(report["processing"]["images_in_model_metrics"], 1)
+            self.assertEqual(report["processing"]["images_unscored"], 4)
+            self.assertEqual(report["processing"]["image_processing_failure_samples"], 1)
+            self.assertEqual(report["processing"]["invalid_annotation_samples"], 1)
+            self.assertEqual(report["processing"]["evaluation_unavailable_samples"], 2)
+            self.assertEqual(report["evaluation_scope"]["model_metric_annotation_denominator"], 1)
+            self.assertEqual(report["recognition"]["BIC"]["deletions"], 3)
 
 
 @unittest.skipUnless(HAS_CV, "optional OpenCV runtime is not installed")
@@ -105,6 +145,66 @@ class ImagePipelineTests(unittest.TestCase):
             self.assertEqual(report["recognition"]["BIC"]["samples"], 2)
             self.assertEqual(report["recognition"]["BIC"]["character_error_rate"], .5)
             self.assertEqual(report["recognition_available"]["BIC"]["character_error_rate"], 0)
+
+    def test_manifest_reports_processing_failures_without_silently_scoring_them_as_models(self):
+        from recognize import _manifest_evaluation
+
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.csv"
+            manifest.write_text(
+                "image,reference\nbroken.png,ABC\nmiss.png,XYZ\ndet-error.png,GHI\n"
+                "rec-error.png,JKL\nhit.png,DEF\n", encoding="utf-8",
+            )
+            args = SimpleNamespace(manifest=manifest)
+
+            def load(path):
+                if path.name == "broken.png":
+                    raise ValueError("decode failed")
+                return path.name
+
+            def detect(image, allowed):
+                if image == "det-error.png":
+                    raise RuntimeError("detector failed")
+                return [] if image == "miss.png" else [("BIC", (0, 0, 10, 5), .9)]
+
+            def read_crop(image, box):
+                if image == "rec-error.png":
+                    raise RuntimeError("recognizer failed")
+                return "DEF"
+
+            with mock.patch("recognize.load_image", side_effect=load):
+                report = _manifest_evaluation(args, detect, read_crop)
+
+            self.assertEqual(report["processing"]["samples_seen"], 5)
+            self.assertEqual(report["processing"]["samples_in_model_metrics"], 4)
+            self.assertEqual(report["processing"]["samples_unscored"], 1)
+            self.assertEqual(report["processing"]["detection_errors"], 1)
+            self.assertEqual(report["processing"]["detection_failures"], 1)
+            self.assertEqual(report["processing"]["recognition_failure_samples"], 1)
+            self.assertEqual(report["processing"]["system_failure_samples"], 3)
+            self.assertEqual(report["recognition"]["BIC"]["samples"], 4)
+            self.assertEqual(report["recognition"]["BIC"]["deletions"], 9)
+
+    def test_processing_summary_csv_exports_failure_scope_and_sample_statuses(self):
+        from recognize import _write_processing_summary
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "processing_summary.csv"
+            report = {
+                "processing": {"samples_seen": 3, "samples_in_model_metrics": 2,
+                               "image_processing_failure_samples": 1},
+                "evaluation_scope": {"metric_denominator": 2,
+                                     "image_processing_failures_excluded": 1},
+                "predictions": [{"status": "completed"}, {"status": "detection_error"},
+                                {"status": "image_error"}],
+            }
+            _write_processing_summary(path, report)
+            with path.open(encoding="utf-8", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            exported = {(row["section"], row["metric"]): row["value"] for row in rows}
+            self.assertEqual(exported[("processing", "samples_in_model_metrics")], "2")
+            self.assertEqual(exported[("evaluation_scope", "metric_denominator")], "2")
+            self.assertEqual(exported[("sample_status", "image_error")], "1")
 
     def test_crop_and_yolo_geometry(self):
         import numpy as np

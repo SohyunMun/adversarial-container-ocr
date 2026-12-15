@@ -18,6 +18,15 @@ class AnnotationRows(list):
         self.warnings = list(warnings)
 
 
+class LabeledImageRows(list):
+    """Valid input pairs and preflight exclusions for annotated evaluation."""
+
+    def __init__(self, rows=(), issues=(), unavailable=()):
+        super().__init__(rows)
+        self.issues = list(issues)
+        self.unavailable = list(unavailable)
+
+
 def _cross(a, b, c):
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
@@ -126,15 +135,30 @@ def read_annotations(path):
     return AnnotationRows(report["annotations"], report["warnings"])
 
 
-def labeled_images(annotations, label_root, image_root):
+def labeled_images(annotations, label_root, image_root, strict=True):
     """상대 디렉터리·파일 stem 기준으로 JSON과 이미지를 일대일 연결합니다."""
     pairs, issues = pair_labeled_files(annotations, label_root, image_root)
-    if issues:
+    if issues and strict:
         raise ValueError(issues[0]["message"])
-    if not pairs:
+    if not pairs and not issues:
         raise ValueError("No JSON annotations found.")
+    rows, unavailable = [], []
     for label, image in pairs:
-        yield image, read_annotations(label)
+        try:
+            truth = read_annotations(label)
+        except (UnicodeError, OSError) as error:
+            if strict:
+                raise
+            unavailable.append({"sample": str(image), "status": "evaluation_unavailable",
+                                "error": str(error), "label": str(label)})
+        except ValueError as error:
+            if strict:
+                raise
+            unavailable.append({"sample": str(image), "status": "invalid_annotation",
+                                "error": str(error), "label": str(label)})
+        else:
+            rows.append((image, truth))
+    return LabeledImageRows(rows, issues=issues, unavailable=unavailable)
 
 
 def pair_labeled_files(annotations, label_root, image_root):
@@ -239,12 +263,33 @@ def detection_summary(true_positives, false_positives, false_negatives):
 def annotation_summary(images, load_image, detect, read_crop, minimum_iou):
     if not math.isfinite(minimum_iou) or not 0 < minimum_iou <= 1:
         raise ValueError("IoU threshold must be finite and in (0, 1].")
-    image_count = processed = 0
+    image_rows = list(images)
+    preflight_issues = getattr(images, "issues", ())
+    preflight_unavailable = getattr(images, "unavailable", ())
+    excluded = {}
+    for row in preflight_unavailable:
+        key = str(row.get("sample", "unknown"))
+        excluded.setdefault(key, {"sample": key, "status": "invalid_annotation", "reasons": []})
+        excluded[key]["reasons"].append(row)
+    for issue in preflight_issues:
+        key = str(issue.get("path", "unknown"))
+        excluded.setdefault(key, {"sample": key, "status": "evaluation_unavailable", "reasons": []})
+        excluded[key]["reasons"].append(issue)
+    image_count = len(image_rows) + len(excluded)
+    processed = 0
     truth_counts, found_counts, duplicates = Counter(), Counter(), Counter()
     overlaps, pairs, matched_pairs = defaultdict(list), defaultdict(list), defaultdict(list)
-    failures, warnings, sample_results = [], [], []
-    for path, truth in images:
-        image_count += 1
+    failures, warnings = [], []
+    sample_results = [{"sample": row["sample"], "status": row["status"], "truth_count": None,
+                       "detections": None, "matches": None, "reasons": row["reasons"]}
+                      for row in excluded.values()]
+    for row in preflight_unavailable:
+        failures.append({"sample": row.get("sample"), "status": row["status"],
+                         "error": row.get("error"), "label": row.get("label")})
+    for issue in preflight_issues:
+        failures.append({"sample": issue.get("path"), "status": "evaluation_unavailable",
+                         "code": issue.get("code"), "error": issue.get("message")})
+    for path, truth in image_rows:
         warnings.extend({**warning, "sample": str(path)} for warning in getattr(truth, "warnings", ()))
         try:
             image = load_image(path)
@@ -327,16 +372,44 @@ def annotation_summary(images, load_image, detect, read_crop, minimum_iou):
         return report
 
     error_count = len(failures)
+    status_counts = Counter(row["status"] for row in sample_results)
+    recognition_error_samples = {str(row.get("sample")) for row in failures
+                                 if row.get("status") == "recognition_error"}
+    system_failure_sample_count = sum(
+        row["status"] in ("image_error", "detection_error", "recognition_error")
+        for row in sample_results
+    )
+    model_denominator_samples = processed
+    invalid_annotation_samples = status_counts["invalid_annotation"]
+    image_processing_failures = status_counts["image_error"]
+    unavailable_samples = status_counts["evaluation_unavailable"]
     return {
         "status": "no_samples" if not image_count else "partial" if error_count else "completed",
         "images": image_count,
         "processing": {"images_seen": image_count, "images_processed": processed,
-                       "images_failed": sum(r["status"] == "image_error" for r in sample_results),
-                       "invalid_annotation_samples": sum(r["status"] == "invalid_annotation" for r in sample_results),
+                       "images_in_model_metrics": model_denominator_samples,
+                       "images_unscored": image_count - model_denominator_samples,
+                       "image_processing_failure_samples": image_processing_failures,
+                       "images_failed": image_processing_failures,
+                       "evaluation_unavailable_samples": unavailable_samples,
+                       "invalid_annotation_samples": invalid_annotation_samples,
                        "detection_error_samples": sum(r["status"] == "detection_error" for r in sample_results),
                        "detection_failed_samples": sum(r["status"] == "detection_failed" for r in sample_results),
                        "partial_detection_samples": sum(r["status"] == "partial_detection" for r in sample_results),
-                       "recognition_failures": sum(e["status"] == "recognition_error" for e in failures)},
+                       "recognition_failure_samples": len(recognition_error_samples),
+                       "recognition_failures": sum(e["status"] == "recognition_error" for e in failures),
+                       "normal_model_run_samples": sum(
+                           row["status"] in ("completed", "detection_failed", "partial_detection")
+                           for row in sample_results
+                       ),
+                       "system_failure_samples": system_failure_sample_count},
+        "evaluation_scope": {"model_metric_image_denominator": model_denominator_samples,
+                             "model_metric_annotation_denominator": sum(truth_counts.values()),
+                             "image_processing_failures_excluded": image_processing_failures,
+                             "invalid_annotations_excluded": invalid_annotation_samples,
+                             "evaluation_unavailable_excluded": unavailable_samples,
+                             "detector_errors_counted_as_misses": True,
+                             "recognition_errors_counted_as_empty_predictions": True},
         "samples": sample_results, "errors": failures, "warnings": warnings,
         "iou_threshold": minimum_iou,
         "detection": {**stats(len(all_ious), sum(found_counts.values()), sum(truth_counts.values()),

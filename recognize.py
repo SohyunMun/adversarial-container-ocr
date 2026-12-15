@@ -198,13 +198,34 @@ def _manifest_evaluation(args, detect, read_crop):
         records.append(record)
     overall = ocr_summary(pairs)
     detected = ocr_summary(available_pairs)
+    status_counts = Counter(record["status"] for record in records)
+    system_failure_samples = sum(
+        record["status"] in ("image_error", "detection_error", "recognition_error")
+        for record in records
+    )
+    detection_errors = status_counts["detection_error"]
+    detection_misses = status_counts["detection_failed"]
+    recognition_errors = status_counts["recognition_error"]
     report = dict(overall)
     report.update(status="no_samples" if not records else "partial" if errors else "completed",
                   processing={"samples_seen": len(records),
                               "samples_scored": len(pairs),
+                              "samples_in_model_metrics": len(pairs),
                               "samples_unscored": sum(r["status"] == "image_error" for r in records),
-                              "samples_failed": sum(r["status"] in ("detection_error", "recognition_error") for r in records),
-                              "detection_failures": sum(r["status"] == "detection_failed" for r in records)},
+                              "image_processing_failure_samples": status_counts["image_error"],
+                              "evaluation_unavailable_samples": status_counts["image_error"],
+                              "samples_failed": (status_counts["image_error"] + detection_errors + recognition_errors),
+                              "system_failure_samples": system_failure_samples,
+                              "normal_model_run_samples": status_counts["completed"] + detection_misses,
+                              "detection_errors": detection_errors,
+                              "detection_failures": detection_misses,
+                              "recognition_failure_samples": recognition_errors},
+                  evaluation_scope={"metric_denominator": len(pairs),
+                                    "image_processing_failures_excluded": status_counts["image_error"],
+                                    "detector_errors_counted_as_empty_predictions": True,
+                                    "detection_misses_counted_as_empty_predictions": True,
+                                    "recognition_errors_counted_as_empty_predictions": True,
+                                    "recognition_available_is_conditional_on_detection_and_successful_recognition": True},
                   predictions=records, errors=errors,
                   recognition={"BIC": overall}, recognition_available={"BIC": detected})
     return report
@@ -254,7 +275,8 @@ def evaluate(args):
         return recognize(prepare_crop(image, box, width, height))
 
     if args.annotations:
-        labels = labeled_images(args.annotations, args.label_root or args.annotations, args.image_root)
+        labels = labeled_images(args.annotations, args.label_root or args.annotations, args.image_root,
+                                strict=False)
         report = annotation_summary(
             labels, load_image,
             lambda image: [(kind, box) for kind, box, _ in detect(image, {"BIC", "TYPESIZE"})],
@@ -277,6 +299,22 @@ def _unique_output_dir(root):
     path = root / run_id
     path.mkdir(exist_ok=False)
     return run_id, path
+
+
+def _write_processing_summary(path, report):
+    """JSON의 표본 분모·제외·실패 상태를 한 행당 지표로 CSV에 저장합니다."""
+    rows = []
+    for section in ("processing", "evaluation_scope"):
+        rows.extend({"section": section, "metric": key, "value": value}
+                    for key, value in report.get(section, {}).items())
+    records = report.get("samples", report.get("predictions", []))
+    status_counts = Counter(row.get("status", "unknown") for row in records)
+    rows.extend({"section": "sample_status", "metric": key, "value": value}
+                for key, value in sorted(status_counts.items()))
+    with Path(path).open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=("section", "metric", "value"), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def _write_run(args, report, started, elapsed):
@@ -330,6 +368,7 @@ def _write_run(args, report, started, elapsed):
         writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n", extrasaction="ignore")
         writer.writeheader()
         writer.writerows(recognition_rows)
+    _write_processing_summary(output / "processing_summary.csv", report)
     counts = Counter(item.get("status", "unknown") for item in report.get("errors", []))
     with (output / "error_summary.csv").open("x", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=("status", "count"), lineterminator="\n")
