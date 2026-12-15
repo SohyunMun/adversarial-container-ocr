@@ -203,6 +203,86 @@ def plot_scale_comparison(rows, path):
     return _save(fig, path)
 
 
+def plot_scale_training_summary(rows, path):
+    """Plot completed GPU scale metrics using public aggregate rows."""
+    import math
+
+    rows = sorted(list(rows), key=lambda row: int(row["train_samples"]))
+    required = ("train_samples", "validation_cer", "test_cer", "test_exact_match_rate",
+                "training_seconds", "total_training_steps")
+    if not rows or any(any(row.get(key) is None for key in required) for row in rows):
+        raise ValueError("Completed scale rows must include validation, test, runtime, and step metrics.")
+    for row in rows:
+        if any(not math.isfinite(float(row[key])) for key in required):
+            raise ValueError("Scale summary contains a non-finite metric.")
+
+    plt = _pyplot()
+    korean = _configure_font()
+    samples = [int(row["train_samples"]) for row in rows]
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), layout="constrained")
+    fig.suptitle(_label("일반 OCR 합성 학습 규모 비교", "Synthetic OCR training scale comparison", korean))
+
+    axes[0, 0].plot(samples, [float(row["validation_cer"]) for row in rows],
+                    marker="o", label=_label("검증 CER", "Validation CER", korean))
+    axes[0, 0].plot(samples, [float(row["test_cer"]) for row in rows],
+                    marker="s", label=_label("Test CER", "Test CER", korean))
+    axes[0, 0].set_xlabel(_label("Train 표본 수", "Training samples", korean))
+    axes[0, 0].set_ylabel("CER")
+    axes[0, 0].legend()
+    axes[0, 0].grid(axis="y", alpha=.25)
+
+    axes[0, 1].plot(samples, [float(row["test_exact_match_rate"]) for row in rows],
+                    marker="o", color="#3976a8")
+    axes[0, 1].set_xlabel(_label("Train 표본 수", "Training samples", korean))
+    axes[0, 1].set_ylabel(_label("Test 완전 일치율", "Test exact-match rate", korean))
+    axes[0, 1].grid(axis="y", alpha=.25)
+
+    axes[1, 0].plot(samples, [float(row["training_seconds"]) for row in rows],
+                    marker="o", color="#55936d")
+    axes[1, 0].set_xlabel(_label("Train 표본 수", "Training samples", korean))
+    axes[1, 0].set_ylabel(_label("학습 시간 (초)", "Training time (seconds)", korean))
+    axes[1, 0].grid(axis="y", alpha=.25)
+
+    axes[1, 1].plot(samples, [int(row["total_training_steps"]) for row in rows],
+                    marker="o", color="#d47a45")
+    axes[1, 1].set_xlabel(_label("Train 표본 수", "Training samples", korean))
+    axes[1, 1].set_ylabel(_label("전체 학습 Step", "Total training steps", korean))
+    axes[1, 1].grid(axis="y", alpha=.25)
+    for axis in axes.flat:
+        axis.set_xticks(samples)
+    return _save(fig, path)
+
+
+def plot_scale_history(rows, path):
+    """Plot per-epoch training and validation loss for completed scale runs."""
+    rows = list(rows)
+    if not rows:
+        raise ValueError("Completed scale history rows are required.")
+    plt = _pyplot()
+    korean = _configure_font()
+    sizes = sorted({int(row["train_samples"]) for row in rows})
+    colors = {size: plt.get_cmap("tab10")(index) for index, size in enumerate(sizes)}
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+    fig.suptitle(_label("학습 규모별 Loss", "Loss by training scale", korean))
+    for size in sizes:
+        selected = sorted((row for row in rows if int(row["train_samples"]) == size),
+                          key=lambda row: int(row["epoch"]))
+        epochs = [int(row["epoch"]) for row in selected]
+        color = colors[size]
+        axes[0].plot(epochs, [float(row["training_loss"]) for row in selected],
+                     marker="o", color=color, label=f"{size:,}")
+        axes[1].plot(epochs, [float(row["validation_loss"]) for row in selected],
+                     marker="o", color=color, label=f"{size:,}")
+    axes[0].set_title(_label("학습 Loss", "Training loss", korean))
+    axes[1].set_title(_label("검증 Loss", "Validation loss", korean))
+    for axis in axes:
+        axis.set_xlabel(_label("Epoch", "Epoch", korean))
+        axis.set_ylabel("Loss")
+        axis.grid(alpha=.25)
+        axis.legend(title=_label("Train 표본", "Training samples", korean))
+    return _save(fig, path)
+
+
 def _read_csv(path):
     with Path(path).open(encoding="utf-8-sig", newline="") as stream:
         return list(csv.DictReader(stream))

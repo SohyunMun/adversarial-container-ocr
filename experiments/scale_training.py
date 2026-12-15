@@ -2,9 +2,11 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import random
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
@@ -16,7 +18,7 @@ import numpy as np
 from evaluation import ocr_summary
 from recognizer import (CRNN_INPUT_SIZE, CRNN_MAX_LENGTH, CRNN_SYMBOLS, build_crnn,
                         ctc_minimum_timesteps, load_crnn_weights)
-from experiments.synthetic_text import synthetic_image
+from experiments.synthetic_text import synthetic_training_image
 
 
 TRAIN_SIZES = (500, 1500, 5000)
@@ -69,20 +71,173 @@ def build_synthetic_splits(train_count=5000, validation_count=VALIDATION_SAMPLES
     return result
 
 
-def _encode_split(words):
+def _encode_split(words, *, split_name="train", return_manifest=False):
     width, height = CRNN_INPUT_SIZE
     images = np.empty((len(words), height, width, 1), dtype=np.uint8)
     labels = np.zeros((len(words), CRNN_MAX_LENGTH), dtype=np.float32)
     label_lengths = np.empty((len(words), 1), dtype=np.int64)
+    manifest_rows = []
     for index, text in enumerate(words):
         if len(text) > CRNN_MAX_LENGTH or ctc_minimum_timesteps(text) > 93:
             raise ValueError("문자열 길이 또는 연속 문자가 CRNN CTC 시점 수를 초과합니다.")
-        image = synthetic_image(text, index)
+        image = synthetic_training_image(text, index)
         images[index] = np.clip(np.rint(image * 255), 0, 255).astype(np.uint8)
+        if return_manifest:
+            manifest_rows.append({
+                "split": split_name,
+                "index": index,
+                "text": text,
+                "text_sha256": hashlib.sha256(text.encode("ascii")).hexdigest(),
+                "image_sha256": hashlib.sha256(images[index].tobytes()).hexdigest(),
+            })
         labels[index, :len(text)] = [CRNN_SYMBOLS.index(character) for character in text]
         label_lengths[index, 0] = len(text)
     input_lengths = np.full((len(words), 1), 93, dtype=np.int64)
-    return images, labels, input_lengths, label_lengths
+    encoded = (images, labels, input_lengths, label_lengths)
+    return (*encoded, manifest_rows) if return_manifest else encoded
+
+
+def _encode_splits(splits):
+    arrays, manifest_rows = {}, []
+    for name, words in splits.items():
+        *encoded, rows = _encode_split(words, split_name=name, return_manifest=True)
+        arrays[name] = tuple(encoded)
+        manifest_rows.extend(rows)
+    text_hashes = [row["text_sha256"] for row in manifest_rows]
+    image_hashes = [row["image_sha256"] for row in manifest_rows]
+    if len(text_hashes) != len(set(text_hashes)):
+        raise RuntimeError("Train, Validation, Test contain duplicate strings.")
+    if len(image_hashes) != len(set(image_hashes)):
+        raise RuntimeError("Train, Validation, Test contain duplicate rendered images.")
+    return arrays, manifest_rows
+
+
+def write_split_manifest(path, rows):
+    """Write a local split manifest and return its SHA-256 for experiment metadata."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fields = ("split", "index", "text", "text_sha256", "image_sha256")
+    _write_csv(path, rows, fields)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def export_completed_scale_results(output_root="outputs", results_root="results"):
+    """Export privacy-safe aggregates only for one complete, matched scale group."""
+    output_root, results_root = Path(output_root), Path(results_root)
+    runs = []
+    for experiment_name in ("small", "medium", "large"):
+        run_root = output_root / f"crnn-{experiment_name}"
+        for config_path in sorted(run_root.glob("*/experiment_config.json")):
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            evaluation_path = config_path.parent / "evaluation.json"
+            history_path = config_path.parent / "training_history.csv"
+            if not (evaluation_path.is_file() and history_path.is_file()):
+                continue
+            evaluation = json.loads(evaluation_path.read_text(encoding="utf-8"))
+            if (config.get("status") != "completed" or evaluation.get("status") != "completed"
+                    or config.get("data_kind") != "synthetic_text_images"
+                    or config.get("renderer") != "opencv_hershey_fit_v1"
+                    or config.get("device") != "/GPU:0"
+                    or config.get("best_validation_cer") is None
+                    or config.get("total_training_steps") is None
+                    or not (config.get("split_manifest") or {}).get("sha256")):
+                continue
+            runs.append((config, evaluation, history_path))
+
+    groups = {}
+    for config, evaluation, history_path in runs:
+        manifest = config.get("split_manifest") or {}
+        key = (config.get("split_seed"), config.get("model_seed"), manifest.get("sha256"),
+               config.get("validation_samples"), config.get("test_samples"),
+               config.get("batch_size"), config.get("max_epochs"),
+               config.get("early_stopping_patience"), config.get("optimizer"),
+               config.get("learning_rate"))
+        groups.setdefault(key, []).append((config, evaluation, history_path))
+    complete_groups = [group for group in groups.values()
+                       if sorted(item[0].get("train_samples") for item in group) == list(TRAIN_SIZES)
+                       and len(group) == len(TRAIN_SIZES)]
+    if not complete_groups:
+        return None
+    group = max(complete_groups, key=lambda items: max(
+        item[0].get("finished_at_utc", "") for item in items
+    ))
+    summary_rows, history_rows, length_rows = [], [], []
+    for config, evaluation, history_path in sorted(group, key=lambda item: item[0]["train_samples"]):
+        test = evaluation["test"]
+        summary_rows.append({
+            "experiment_id": config["experiment_id"],
+            "experiment": config["experiment"],
+            "train_samples": config["train_samples"],
+            "validation_samples": config["validation_samples"],
+            "test_samples": config["test_samples"],
+            "split_seed": config["split_seed"],
+            "model_seed": config["model_seed"],
+            "batch_size": config["batch_size"],
+            "steps_per_epoch": config["steps_per_epoch"],
+            "epochs_completed": config["epochs_completed"],
+            "total_training_steps": config["total_training_steps"],
+            "best_epoch": config["best_epoch"],
+            "validation_cer": config["best_validation_cer"],
+            "test_cer": test["character_error_rate"],
+            "test_exact_match_rate": test["exact_match_rate"],
+            "reference_characters": test["reference_characters"],
+            "edit_distance": test["edit_distance"],
+            "insertions": test["insertions"],
+            "deletions": test["deletions"],
+            "substitutions": test["substitutions"],
+            "training_seconds": config["training_seconds"],
+            "split_manifest_sha256": (config.get("split_manifest") or {}).get("sha256"),
+            "started_at_utc": config["started_at_utc"],
+        })
+        with history_path.open(encoding="utf-8", newline="") as stream:
+            for row in csv.DictReader(stream):
+                history_rows.append({
+                    "experiment": config["experiment"], "train_samples": config["train_samples"],
+                    **row,
+                })
+        for length, metrics in evaluation["test_by_reference_length"].items():
+            length_rows.append({"experiment": config["experiment"],
+                                "train_samples": config["train_samples"],
+                                "reference_length": length, **metrics})
+
+    results_root.mkdir(parents=True, exist_ok=True)
+    summary_fields = tuple(summary_rows[0])
+    history_fields = tuple(history_rows[0]) if history_rows else (
+        "experiment", "train_samples", "epoch", "training_loss", "validation_loss",
+        "validation_cer", "epoch_seconds",
+    )
+    length_fields = tuple(length_rows[0]) if length_rows else (
+        "experiment", "train_samples", "reference_length", "samples", "character_error_rate",
+        "exact_match_rate", "insertions", "deletions", "substitutions",
+    )
+    _write_csv(results_root / "gpu_scale_summary.csv", summary_rows, summary_fields, exclusive=False)
+    _write_csv(results_root / "gpu_scale_history.csv", history_rows, history_fields, exclusive=False)
+    _write_csv(results_root / "gpu_scale_by_length.csv", length_rows, length_fields, exclusive=False)
+    aggregate = {
+        "schema_version": 1,
+        "status": "completed",
+        "data_kind": "synthetic_text_images",
+        "comparison_group": {"model_seed": summary_rows[0]["model_seed"],
+                             "split_seed": summary_rows[0]["split_seed"],
+                             "split_manifest_sha256": summary_rows[0]["split_manifest_sha256"],
+                             "validation_samples": summary_rows[0]["validation_samples"],
+                             "test_samples": summary_rows[0]["test_samples"],
+                             "batch_size": summary_rows[0]["batch_size"],
+                             "max_epochs": group[0][0]["max_epochs"],
+                             "early_stopping_patience": group[0][0]["early_stopping_patience"],
+                             "optimizer": group[0][0]["optimizer"],
+                             "learning_rate": group[0][0]["learning_rate"]},
+        "experiments": summary_rows,
+        "training_history": history_rows,
+        "test_by_reference_length": length_rows,
+    }
+    (results_root / "gpu_scale_summary.json").write_text(
+        json.dumps(aggregate, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8",
+    )
+    from visualization import plot_scale_history, plot_scale_training_summary
+    plot_scale_training_summary(summary_rows, results_root / "figures/gpu_scale_training.png")
+    plot_scale_history(history_rows, results_root / "figures/gpu_scale_losses.png")
+    return aggregate
 
 
 def _unique_output(root):
@@ -130,11 +285,37 @@ def _predict(inference, images, batch_size, tf):
     return predictions
 
 
-def _write_csv(path, rows, fields):
-    with path.open("x", encoding="utf-8", newline="") as stream:
+def _write_csv(path, rows, fields, *, exclusive=True):
+    mode = "x" if exclusive else "w"
+    with path.open(mode, encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n", extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def _build_experiment_config(*, run_id, experiment_name, train_size, batch_size, epochs, patience,
+                             seed, inference, gpu_details, tf, keras, started_at, split_manifest=None):
+    """GPU 학습 시작 전에 저장할 실행 설정을 순수 입력으로 구성합니다."""
+    return {
+        "schema_version": 1, "experiment_id": run_id, "data_kind": "synthetic_text_images",
+        "renderer": "opencv_hershey_fit_v1", "experiment": experiment_name,
+        "train_samples": train_size, "validation_samples": VALIDATION_SAMPLES,
+        "test_samples": TEST_SAMPLES, "split_seed": seed, "model_seed": seed,
+        "split_text_overlap": False, "split_image_overlap": False,
+        "split_manifest": split_manifest,
+        "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "input_shape": list(inference.input_shape[1:]),
+        "output_shape": list(inference.output_shape[1:]), "parameter_count": int(inference.count_params()),
+        "optimizer": "Adam", "learning_rate": 1e-4, "loss": "CTC",
+        "batch_size": batch_size, "steps_per_epoch": (train_size + batch_size - 1) // batch_size,
+        "max_epochs": epochs, "epochs_completed": 0, "early_stopping_patience": patience,
+        "best_epoch": None, "stopped_early": False, "device": "/GPU:0",
+        "gpu_details": gpu_details, "tensorflow_build_info": tf.sysconfig.get_build_info(),
+        "training_seconds": None, "checkpoint_reload_prediction_match": None,
+        "status": "running",
+        "runtime": {"python": __import__("platform").python_version(), "tensorflow": tf.__version__,
+                    "tf_keras": keras.__version__, "opencv": cv2.__version__, "numpy": np.__version__},
+        "started_at_utc": started_at.isoformat(),
+    }
 
 
 def run_experiments(output_root="outputs/crnn-scale", epochs=20, batch_size=16, patience=5, seed=43,
@@ -162,7 +343,11 @@ def run_experiments(output_root="outputs/crnn-scale", epochs=20, batch_size=16, 
     all_words = [word for group in splits.values() for word in group]
     if len(all_words) != len(set(all_words)):
         raise RuntimeError("Train·Validation·Test 문자열 중복이 발견되었습니다.")
-    arrays = {name: _encode_split(words) for name, words in splits.items()}
+    arrays, manifest_rows = _encode_splits(splits)
+    output_root_path = Path(output_root)
+    output_root_path.mkdir(parents=True, exist_ok=True)
+    manifest_path = output_root_path / f"split_manifest_{uuid.uuid4().hex[:8]}.csv"
+    manifest_hash = write_split_manifest(manifest_path, manifest_rows)
     summaries = []
 
     standard_names = {500: "small", 1500: "medium", 5000: "large"}
@@ -237,35 +422,22 @@ def run_experiments(output_root="outputs/crnn-scale", epochs=20, batch_size=16, 
                     stopped_early = True
                     self.model.stop_training = True
 
-        config = {
-            "schema_version": 1, "experiment_id": run_id, "data_kind": "synthetic_text_images",
-            "experiment": experiment_name, "train_samples": train_size,
-            "validation_samples": VALIDATION_SAMPLES, "test_samples": TEST_SAMPLES,
-            "split_seed": seed, "model_seed": seed, "split_text_overlap": False,
-            "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "input_shape": list(inference.input_shape[1:]),
-            "output_shape": list(inference.output_shape[1:]), "parameter_count": int(inference.count_params()),
-            "optimizer": "Adam", "learning_rate": 1e-4, "loss": "CTC",
-            "batch_size": batch_size, "steps_per_epoch": (train_size + batch_size - 1) // batch_size,
-            "max_epochs": epochs, "epochs_completed": len(history), "early_stopping_patience": patience,
-            "best_epoch": best_epoch, "stopped_early": stopped_early, "device": "/GPU:0",
-            "gpu_details": tf.config.experimental.get_device_details(gpus[0]),
-            "tensorflow_build_info": tf.sysconfig.get_build_info(),
-            "training_seconds": None,
-            "checkpoint_reload_prediction_match": None,
-            "status": "running",
-            "runtime": {"python": __import__("platform").python_version(), "tensorflow": tf.__version__,
-                        "tf_keras": keras.__version__, "opencv": cv2.__version__, "numpy": np.__version__},
-            "started_at_utc": started_at.isoformat(),
-            "outputs": {"best_checkpoint": str(best_prefix.resolve()), "final_checkpoint": str(final_prefix.resolve())},
-        }
+        started_at = datetime.now(timezone.utc)
+        started = time.perf_counter()
+        config = _build_experiment_config(
+            run_id=run_id, experiment_name=experiment_name, train_size=train_size,
+            batch_size=batch_size, epochs=epochs, patience=patience, seed=seed,
+            inference=inference, gpu_details=tf.config.experimental.get_device_details(gpus[0]),
+            tf=tf, keras=keras, started_at=started_at,
+            split_manifest={"path": str(manifest_path.resolve()), "sha256": manifest_hash},
+        )
+        config["outputs"] = {"best_checkpoint": str(best_prefix.resolve()),
+                             "final_checkpoint": str(final_prefix.resolve())}
         history_fields = ("epoch", "training_loss", "validation_loss", "validation_cer",
                           "validation_exact_match_rate", "learning_rate", "epoch_seconds",
                           "best_checkpoint_updated", "gpu_memory_current_bytes", "gpu_memory_peak_bytes",
                           "nvidia_smi_memory_used_mib", "nvidia_smi_memory_total_mib",
                           "nvidia_smi_utilization_pct")
-        started_at = datetime.now(timezone.utc)
-        started = time.perf_counter()
-
         def write_json(filename, value):
             (output / filename).write_text(
                 json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False, default=str) + "\n",
@@ -282,30 +454,44 @@ def run_experiments(output_root="outputs/crnn-scale", epochs=20, batch_size=16, 
                 raise RuntimeError("Validation 기준 최적 체크포인트를 만들지 못했습니다.")
             full.save_weights(str(final_prefix))
             full.load_weights(str(best_prefix))
-            restored = load_crnn_weights(best_prefix)
+            restored = load_crnn_weights(best_prefix, device="/GPU:0")
             test_images = arrays["test"][0]
-            test_predictions = _predict(inference, test_images, batch_size, tf)
-            test_metrics = ocr_summary(zip(splits["test"], test_predictions))
             sample_count = min(10, len(test_images))
             expected_reload = _predict(inference, test_images[:sample_count], batch_size, tf)
-            reload_check = all(
+            in_process_reload = [
                 restored(test_images[index:index + 1].astype(np.float32) / 255.0) == expected_reload[index]
                 for index in range(sample_count)
-            )
-            if not reload_check:
-                raise RuntimeError("별도 프로세스용 최적 체크포인트의 CTC 예측이 일치하지 않습니다.")
+            ]
+            if not all(in_process_reload):
+                raise RuntimeError("Best checkpoint reload changed predictions in the training process.")
+
+            test_evaluation_path = output / "test_evaluation.json"
+            command = [sys.executable, "-m", "experiments.evaluate_scale_checkpoint",
+                       "--checkpoint", str(best_prefix), "--seed", str(seed),
+                       "--batch-size", str(batch_size), "--output", str(test_evaluation_path)]
+            subprocess.run(command, cwd=Path(__file__).resolve().parents[1],
+                           check=True, capture_output=True, text=True)
+            test_evaluation = json.loads(test_evaluation_path.read_text(encoding="utf-8"))
+            test_predictions = [row["prediction"] for row in test_evaluation["test_predictions"]]
+            if test_predictions[:sample_count] != expected_reload:
+                raise RuntimeError("Separate-process checkpoint inference did not reproduce predictions.")
+            test_metrics = test_evaluation["test"]
+            reload_check = True
 
             config.update({
                 "status": "completed", "training_seconds": training_seconds,
                 "checkpoint_reload_prediction_match": reload_check,
                 "checkpoint_bytes": sum(path.stat().st_size for path in checkpoint_dir.iterdir() if path.is_file()),
                 "epochs_completed": len(history), "best_epoch": best_epoch,
+                "best_validation_cer": best_cer,
+                "total_training_steps": config["steps_per_epoch"] * len(history),
                 "stopped_early": stopped_early,
                 "finished_at_utc": datetime.now(timezone.utc).isoformat(),
             })
             evaluation = {
                 "status": "completed", "experiment_id": run_id, "data_kind": "synthetic_text_images",
                 "best_epoch": best_epoch, "test": test_metrics,
+                "test_by_reference_length": test_metrics["by_reference_length"],
                 "test_predictions": [{"reference": expected, "prediction": actual}
                                      for expected, actual in zip(splits["test"], test_predictions)],
             }
@@ -322,6 +508,7 @@ def run_experiments(output_root="outputs/crnn-scale", epochs=20, batch_size=16, 
                 "experiment": experiment_name, "train_samples": train_size,
                 "steps_per_epoch": config["steps_per_epoch"], "epochs_completed": len(history),
                 "best_epoch": best_epoch, "training_seconds": training_seconds,
+                "validation_cer": best_cer,
                 "test_cer": test_metrics["character_error_rate"],
                 "test_exact_match_rate": test_metrics["exact_match_rate"], "test_samples": test_metrics["samples"],
                 "output_dir": str(output.resolve()),
@@ -343,6 +530,7 @@ def run_experiments(output_root="outputs/crnn-scale", epochs=20, batch_size=16, 
             write_json("experiment_config.json", config)
             if history:
                 _write_csv(output / "training_history.csv", history, history_fields)
+    export_completed_scale_results(output_root=output_root)
     return summaries
 
 

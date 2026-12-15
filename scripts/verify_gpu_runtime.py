@@ -68,6 +68,13 @@ def _benchmark(tf, keras, device, arrays, iterations):
             "parameters": int(inference.count_params())}
 
 
+def _changed_weight_count(before, after):
+    if len(before) != len(after):
+        raise ValueError("Before/after weight lists must have equal length.")
+    return sum(not np.array_equal(previous, current)
+               for previous, current in zip(before, after))
+
+
 def run(output_root="outputs/gpu-runtime-validation", batch_size=16, iterations=3):
     import tensorflow as tf
     import tf_keras as keras
@@ -101,7 +108,13 @@ def run(output_root="outputs/gpu-runtime-validation", batch_size=16, iterations=
         loss_device = mean_loss.device
         gradient_devices = sorted({gradient.device for gradient in gradients if gradient is not None})
         gradient_norm = float(tf.linalg.global_norm(gradients).numpy())
+        weights_before = [variable.numpy().copy() for variable in training_graph.trainable_variables]
         optimizer.apply_gradients(zip(gradients, training_graph.trainable_variables))
+        changed_weight_count = _changed_weight_count(
+            weights_before, [variable.numpy() for variable in training_graph.trainable_variables],
+        )
+        if changed_weight_count == 0:
+            raise RuntimeError("CTC optimizer step did not change any CRNN trainable weight.")
         scores_tensor = inference(arrays[0][:1], training=False)
         score_device = scores_tensor.device
     if ("/DEVICE:GPU:0" not in score_device.upper()
@@ -138,6 +151,7 @@ def run(output_root="outputs/gpu-runtime-validation", batch_size=16, iterations=
         "nvidia_smi_before": before, "nvidia_smi_after": after,
         "gpu_memory_current_bytes": memory["current"], "gpu_memory_peak_bytes": memory["peak"],
         "ctc_loss": float(mean_loss.numpy()), "gradient_global_norm": gradient_norm,
+        "weight_update_verified": True, "changed_trainable_weight_count": changed_weight_count,
         "ctc_loss_device": loss_device, "gradient_devices": gradient_devices,
         "crnn_forward_device": score_device, "synthetic_checkpoint_reload_prediction": restored_prediction,
         "input_shape": list(arrays[0].shape), "output_shape": list(scores_tensor.shape),
@@ -159,7 +173,8 @@ def main():
     args = parser.parse_args()
     result = run(args.output, args.batch_size, args.iterations)
     print(json.dumps({key: result[key] for key in (
-        "status", "gpu_devices", "ctc_loss", "gradient_global_norm", "gpu_memory_peak_bytes", "benchmarks",
+        "status", "gpu_devices", "ctc_loss", "gradient_global_norm", "weight_update_verified",
+        "changed_trainable_weight_count", "gpu_memory_peak_bytes", "benchmarks",
     )}, ensure_ascii=False, indent=2, default=str))
 
 

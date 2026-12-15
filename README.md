@@ -61,7 +61,7 @@ python recognize.py --manifest "local/evaluation.csv" --yolo-config "local/yolo.
 
 Manifest 평가에는 이미지 경로와 참조 문자열이 필요하지만 위치 라벨이 없으므로 검출 정밀도나 IoU 매칭 성능을 계산하지 않습니다. 정답 없는 추론에는 정확도와 CER를 기록하지 않습니다. JSON 위치 라벨 평가에는 `--annotations`, `--label-root`, `--image-root`를 함께 지정합니다. SavedModel은 `--saved-model` 및 `--recognizer-config`로 선택합니다. 모든 옵션은 `python recognize.py --help`를 확인하세요.
 
-실행별 `experiment_config.json`, `evaluation.json`, 검출·인식 지표 CSV 및 오류 CSV는 무작위 실행 ID의 로컬 디렉터리에 저장됩니다. 개별 경로와 예측을 포함할 수 있으므로 원격에 올리지 않습니다.
+실행별 `experiment_config.json`, `evaluation.json`, 검출·인식 지표 CSV, `processing_summary.csv` 및 오류 CSV는 무작위 실행 ID의 로컬 디렉터리에 저장됩니다. 이미지·라벨 입력 문제는 모델 지표 분모에서 제외하고, 검출·인식 실행 예외는 빈 예측으로 포함합니다. 상태별 제외 수와 분모는 JSON·CSV에 기록하며 자세한 정의는 [평가 방법](docs/methodology.md#처리-실패와-평가-분모)을 참조하세요. 개별 경로와 예측을 포함할 수 있으므로 원격에 올리지 않습니다.
 
 ## 합성 문자 영상 학습 예제
 
@@ -72,6 +72,16 @@ python train_recognizer.py --epochs 2 --batch-size 8 --seed 43
 ```
 
 가중치 및 상세 실행 로그는 `outputs/synthetic_training/<실행 ID>/`에 저장됩니다. 공유 집계는 [합성 OCR 학습 결과](results/README.md#일반-합성-문자-영상-학습)에 안내합니다. 이 실험은 일반 문자열 영상에서 학습 연결을 확인하는 예제이며 연구 데이터나 컨테이너 OCR 성능을 나타내지 않습니다.
+
+## GPU 학습 규모 비교
+
+WSL2의 TensorFlow GPU 검증이 완료된 환경에서는 기존 CRNN으로 Train 500·1,500·5,000개와 공통 Validation·Test 각 1,000개의 일반 합성 영문 문자열 실험을 실행할 수 있습니다.
+
+```bash
+python experiments/scale_training.py --output outputs --epochs 20 --batch-size 16 --patience 5 --seed 43
+```
+
+각 규모는 Validation CER로 체크포인트를 선택하고 별도 프로세스에서 Test를 평가합니다. 세 실행이 같은 seed와 분할 manifest를 공유하며 모두 완료된 경우에만 성능·loss 집계와 한국어 그래프를 `results/`에 생성합니다. 학습 가중치와 개별 예측은 로컬 `outputs/`에만 저장합니다. GPU 실험 결과가 아직 완료되지 않았으므로 현재 저장소에는 규모별 성능 수치를 보고하지 않습니다. 기존 24/8/8 CPU Smoke Test 결과는 별도 실행 예제로 유지합니다.
 
 ## 기존 연구 결과
 

@@ -37,7 +37,20 @@ JSON 라벨과 동일 클래스의 검출 박스를 IoU 기준으로 일대일 �
 
 이 실험은 실제 CRNN 구조의 학습·Validation 기반 선택·체크포인트 저장과 재로딩·CTC 디코딩·분리 Test 평가 흐름을 실행합니다. 별도 단위 테스트의 SavedModel은 검증용 작은 TensorFlow fixture입니다. 실제 YOLOv4 또는 기존 연구 가중치의 추론은 수행하지 않았습니다.
 
-## 6. 기존 강건성 연구 결과
+## 6. GPU 학습 규모 비교
+
+`experiments/scale_training.py`는 일반 합성 영문 문자열로 Train 500·1,500·5,000개, 공통 Validation·Test 각 1,000개를 구성합니다. Train 집합은 규모 순서로 중첩되고 평가 집합은 공유됩니다. 각 실행은 최대 20 epoch, Validation CER 기반 선택, patience 5를 사용하며 선택된 체크포인트를 별도 프로세스에서 다시 평가합니다. 이 실험은 기존 CPU Smoke Test와 별개이며 컨테이너 OCR 성능을 뜻하지 않습니다.
+
+세 규모가 같은 seed·분할 manifest·평가 조건으로 모두 완료된 경우에만 다음 비민감 집계와 그래프를 생성합니다. 가중치와 개별 예측은 `outputs/`에만 저장합니다.
+
+- `gpu_scale_summary.csv`, `gpu_scale_summary.json`: 규모별 Validation/Test CER, Exact Match, 편집 오류 수, epoch·step·시간과 설정 그룹.
+- `gpu_scale_history.csv`: epoch별 학습·검증 loss 및 Validation CER.
+- `gpu_scale_by_length.csv`: 참조 문자열 길이별 CER, Exact Match 및 삽입·삭제·치환 수.
+- `figures/gpu_scale_training.png`, `figures/gpu_scale_losses.png`: 규모별 집계와 loss 그래프.
+
+GPU 학습 규모 비교 결과는 아직 생성되지 않았습니다. 실제 세 실행이 완료되기 전에는 성능 수치를 보고하지 않습니다.
+
+## 7. 기존 강건성 연구 결과
 
 ![기존 논문 표와 별도 JSMA 시간 집계](figures/robustness_results_ko.png)
 
@@ -45,7 +58,7 @@ JSON 라벨과 동일 클래스의 검출 박스를 IoU 기준으로 일대일 �
 
 논문 본문에는 FGSM, 표 1에는 PGD가 적혀 있어 표의 명칭에 따라 결과를 관리합니다. 같은 실행으로 단정하지 않으며, L2 값과 변경 픽셀 수의 구현상 단위를 논문 보고값과 동일하다고 가정하지 않습니다. 이 저장소는 새 공격 생성이나 공격 최적화를 수행하지 않습니다.
 
-## 7. JSMA 실행 시간 집계
+## 8. JSMA 실행 시간 집계
 
 | 집계 범위 | 표본 | 평균 시간 |
 | --- | ---: | ---: |
@@ -55,7 +68,7 @@ JSON 라벨과 동일 클래스의 검출 박스를 IoU 기준으로 일대일 �
 
 별도 CSV의 전체 실행 시간은 26,083.27초입니다. 논문 결과와 별도 측정의 환경·표본 일치가 확인되지 않아 직접 비교로 해석하지 않습니다. 숫자의 출처는 [논문 표 CSV](paper_results.csv)와 [별도 시간 CSV](jsma_timing_summary.csv)입니다.
 
-## 8. 파일과 Notebook
+## 9. 파일과 Notebook
 
 - `recognition_metrics.csv`, `ocr_report.json`: 기존 합성 박스·문자열 평가 집계. 원본 수치를 보존합니다.
 - `synthetic_training_summary.json`, `synthetic_training_summary.csv`: 이번 일반 OCR 학습의 비민감 집계.

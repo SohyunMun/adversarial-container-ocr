@@ -60,4 +60,10 @@ __pycache__/
 !/results/synthetic_training_summary.csv
 !/results/synthetic_training_summary.json
 !/results/figures/synthetic_training.png
+!/results/gpu_scale_summary.csv
+!/results/gpu_scale_history.csv
+!/results/gpu_scale_by_length.csv
+!/results/gpu_scale_summary.json
 !/results/figures/robustness_results_ko.png
+!/results/figures/gpu_scale_training.png
+!/results/figures/gpu_scale_losses.png
