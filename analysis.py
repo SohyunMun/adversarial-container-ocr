@@ -57,27 +57,9 @@ def write_csv(report, path):
 
 
 def plot_report(report, path):
-    import matplotlib.pyplot as plt
+    from visualization import plot_ocr_report
 
-    fig, (ax, errors) = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
-    fig.suptitle("Synthetic boxes and strings | OCR evaluation")
-    colors = ("#32658d", "#ac633f")
-    scopes = (("recognition_matched", "Matched only"), ("recognition", "End to end"))
-    for i, ((key, label), color) in enumerate(zip(scopes, colors)):
-        records = report[key]
-        if records:
-            cer = [records.get(kind, {}).get("character_error_rate", float("nan")) for kind in ("BIC", "TYPESIZE")]
-            ax.bar([i * .34, 1 + i * .34], cer, width=.32, label=label, color=color)
-            edits = [sum(r[op] for r in records.values()) for op in ("insertions", "deletions", "substitutions")]
-            errors.bar([x + i * .34 for x in range(3)], edits, width=.32, label=label, color=color)
-    ax.set(xticks=[.17, 1.17], xticklabels=["BIC", "TYPESIZE"], ylabel="CER", title="Recognition by scope")
-    errors.set(xticks=[.17, 1.17, 2.17], xticklabels=["Insertion", "Deletion", "Substitution"],
-               ylabel="Operations", title="Character errors")
-    for axis in (ax, errors):
-        axis.legend()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=145)
-    plt.close(fig)
+    return plot_ocr_report(report, path)
 
 
 def main():

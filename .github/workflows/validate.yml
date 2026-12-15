@@ -1,0 +1,35 @@
+name: Validate OCR project
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-notebooks.txt
+      - name: Install project and notebook dependencies
+        run: python -m pip install -r requirements.txt -r requirements-notebooks.txt
+      - name: Compile project code
+        run: python -m compileall -q annotations.py analysis.py evaluation.py prepare_dataset.py recognize.py recognizer.py visualization.py experiments scripts tests
+      - name: Run unit and regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Recalculate deterministic synthetic metrics and graph
+        run: python analysis.py --seed 43 --output outputs/ci-analysis --figure outputs/ci-analysis/ocr_analysis.png
+      - name: Execute analysis notebooks
+        run: python scripts/execute_notebooks.py

@@ -2,7 +2,9 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
+from unittest import mock
 
 from annotations import annotation_summary, labeled_images, read_annotations
 from recognizer import ORIGINAL_SYMBOLS, build_crnn, decode_original, load_original_weights, load_recognizer, select_score_output
@@ -24,7 +26,9 @@ class AnnotationTests(unittest.TestCase):
                 {"bbox": {"classid": "BIC", "points": BOX, "text": "SYNTHETIC"}},
             ]}), encoding="utf-8")
             image = paths[1] / "sample.png"
-            image.touch()
+            import cv2
+            import numpy as np
+            self.assertTrue(cv2.imwrite(str(image), np.zeros((24, 24, 3), dtype=np.uint8)))
             rows = list(labeled_images(paths[0], paths[0].parent, paths[1].parent))
             self.assertEqual(rows, [(image, read_annotations(label))])
 
@@ -32,10 +36,13 @@ class AnnotationTests(unittest.TestCase):
 @unittest.skipUnless(HAS_CV, "optional OpenCV runtime is not installed")
 class ImagePipelineTests(unittest.TestCase):
     def test_iou_duplicate_and_miss_metrics(self):
+        import numpy as np
+
         truth = [("BIC", BOX, "ABC"), ("TYPESIZE", BOX, "XYZ")]
         detected = [("BIC", (0, 0, 20, 20)), ("BIC", (0, 0, 20, 20))]
         report = annotation_summary(
-            [("synthetic", truth)], lambda _: None, lambda _: detected, lambda *_: "ABD", 0.5,
+            [("synthetic", truth)], lambda _: np.zeros((24, 24, 3)), lambda _: detected,
+            lambda *_: "ABD", 0.5,
         )
         self.assertEqual(report["detection"]["tp"], 1)
         self.assertEqual(report["detection"]["fp"], 1)
@@ -44,6 +51,60 @@ class ImagePipelineTests(unittest.TestCase):
         self.assertEqual(report["detection"]["mean_matched_iou"], 1)
         self.assertEqual(report["recognition"]["BIC"]["exact_match_rate"], 0)
         self.assertEqual(report["recognition"]["TYPESIZE"]["character_error_rate"], 1)
+
+    def test_detector_failure_remains_a_detection_miss_and_ocr_deletion(self):
+        import numpy as np
+
+        truth = [("BIC", BOX, "ABC")]
+        report = annotation_summary(
+            [("broken-image", truth)],
+            lambda _: np.zeros((24, 24, 3)),
+            lambda _: (_ for _ in ()).throw(ValueError("detector failed")), lambda *_: "", .5,
+        )
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["detection"]["fn"], 1)
+        self.assertEqual(report["recognition"]["BIC"]["deletions"], 3)
+        self.assertEqual(report["recognition"]["BIC"]["character_error_rate"], 1)
+        self.assertEqual(report["processing"]["detection_error_samples"], 1)
+
+    def test_corrupt_image_is_reported_outside_normal_metrics(self):
+        truth = [("BIC", BOX, "ABC")]
+        report = annotation_summary(
+            [("broken-image", truth)],
+            lambda _: (_ for _ in ()).throw(ValueError("decode failed")), lambda _: [],
+            lambda *_: "", .5,
+        )
+        self.assertEqual(report["status"], "partial")
+        self.assertEqual(report["processing"]["images_failed"], 1)
+        self.assertEqual(report["detection"]["status"], "no_targets")
+        self.assertEqual(report["recognition"], {})
+
+    def test_manifest_distinguishes_unscored_images_and_detection_misses(self):
+        from recognize import _manifest_evaluation
+
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest.csv"
+            manifest.write_text(
+                "image,reference\nbroken.png,ABC\nmiss.png,XYZ\nhit.png,DEF\n", encoding="utf-8",
+            )
+            args = SimpleNamespace(manifest=manifest)
+
+            def load(path):
+                if path.name == "broken.png":
+                    raise ValueError("decode failed")
+                return path.name
+
+            def detect(image, allowed):
+                return [] if image == "miss.png" else [("BIC", (0, 0, 10, 5), .9)]
+
+            with mock.patch("recognize.load_image", side_effect=load):
+                report = _manifest_evaluation(args, detect, lambda image, box: "DEF")
+            self.assertEqual(report["processing"]["samples_unscored"], 1)
+            self.assertEqual(report["processing"]["samples_scored"], 2)
+            self.assertEqual(report["processing"]["detection_failures"], 1)
+            self.assertEqual(report["recognition"]["BIC"]["samples"], 2)
+            self.assertEqual(report["recognition"]["BIC"]["character_error_rate"], .5)
+            self.assertEqual(report["recognition_available"]["BIC"]["character_error_rate"], 0)
 
     def test_crop_and_yolo_geometry(self):
         import numpy as np
@@ -65,6 +126,34 @@ class ImagePipelineTests(unittest.TestCase):
         crop = prepare_crop(img, box, 75, 375)
         self.assertEqual(crop.shape, (1, 375, 75, 1))
         self.assertAlmostEqual(float(crop.mean()), 127 / 255, places=6)
+
+    def test_yolo_output_and_roi_validation(self):
+        import numpy as np
+        from recognize import detect_boxes, prepare_crop
+
+        class FakeYolo:
+            def __init__(self, output):
+                self.output = output
+
+            def setInput(self, blob):
+                self.shape = blob.shape
+
+            def getUnconnectedOutLayersNames(self):
+                return ["fixture"]
+
+            def forward(self, names):
+                return [self.output]
+
+        image = np.zeros((40, 80, 3), dtype=np.uint8)
+        for output in (
+            np.array([[0.5, 0.5, 0.2, 0.2, 1.0]]),
+            np.array([[0.5, 0.5, 0.2, 0.2, 1.0, np.nan]]),
+            np.array([[0.5, 0.5, 0.2, 0.2, 1.0, 1.2]]),
+        ):
+            with self.assertRaises(ValueError):
+                detect_boxes(FakeYolo(output), image, ["BIC"], {"BIC"}, .5, .4)
+        with self.assertRaisesRegex(ValueError, "경계를 벗어나"):
+            prepare_crop(image, (79, 0, 2, 10), 75, 375)
 
     def test_experimental_vocabulary_and_ctc(self):
         import numpy as np

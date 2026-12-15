@@ -32,6 +32,13 @@ class OcrTest(unittest.TestCase):
             rows = manifest_rows(path, ("reference", "prediction"))
             self.assertEqual(ocr_summary(rows)["exact_match_rate"], 1)
 
+    def test_no_samples_is_not_reported_as_zero_error(self):
+        report = ocr_summary([])
+        self.assertEqual(report["status"], "no_samples")
+        self.assertIsNone(report["exact_match_rate"])
+        self.assertIsNone(report["character_error_rate"])
+        self.assertIsNone(report["iso_syntax_rate"])
+
 
 if __name__ == "__main__":
     unittest.main()

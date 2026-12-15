@@ -10,6 +10,8 @@ CODE_PATTERN = re.compile(r"[A-Z]{3}[UJZ][0-9]{7}")
 
 
 def normalize(text):
+    if not isinstance(text, str):
+        raise ValueError("OCR text fields must be strings.")
     return "".join(text.upper().split())
 
 
@@ -38,9 +40,12 @@ def ocr_summary(pairs):
     def summarize(rows):
         edits = {key: sum(row[3][key] for row in rows) for key in ("insertions", "deletions", "substitutions")}
         characters = sum(row[0] for row in rows)
-        return {"samples": len(rows), "exact_match_rate": sum(row[1] for row in rows) / len(rows),
-                "character_error_rate": sum(edits.values()) / characters,
-                "iso_syntax_rate": sum(row[2] for row in rows) / len(rows),
+        count = len(rows)
+        return {"status": "ok" if count else "no_samples",
+                "samples": count,
+                "exact_match_rate": sum(row[1] for row in rows) / count if count else None,
+                "character_error_rate": sum(edits.values()) / characters if characters else None,
+                "iso_syntax_rate": sum(row[2] for row in rows) / count if count else None,
                 "reference_characters": characters, "edit_distance": sum(edits.values()), **edits}
 
     from collections import defaultdict
@@ -54,7 +59,9 @@ def ocr_summary(pairs):
                                          CODE_PATTERN.fullmatch(prediction) is not None,
                                          edit_counts(reference, prediction)))
     if not by_length:
-        raise ValueError("라벨이 있는 표본이 없습니다.")
+        empty = summarize([])
+        empty["by_reference_length"] = {}
+        return empty
     report = summarize([row for group in by_length.values() for row in group])
     report["by_reference_length"] = {length: summarize(rows) for length, rows in sorted(by_length.items())}
     return report

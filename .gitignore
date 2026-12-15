@@ -27,6 +27,8 @@ variables/
 *.log
 *.txt
 !requirements.txt
+!requirements-notebooks.txt
+!requirements-gpu.txt
 *.csv
 !results/paper_results.csv
 !results/jsma_timing_summary.csv
@@ -55,3 +57,7 @@ __pycache__/
 # 공유 가능한 합성 실험 결과
 !/results/recognition_metrics.csv
 !/results/figures/ocr_analysis.png
+!/results/synthetic_training_summary.csv
+!/results/synthetic_training_summary.json
+!/results/figures/synthetic_training.png
+!/results/figures/robustness_results_ko.png

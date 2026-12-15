@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "experiment_id": "20261215T092714.381211Z-e4c548",
+  "data_kind": "synthetic_text_images",
+  "status": "completed",
+  "split_sizes": {
+    "train": 24,
+    "validation": 8,
+    "test": 8
+  },
+  "split_text_overlap": false,
+  "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  "input_shape": [
+    375,
+    75,
+    1
+  ],
+  "output_shape": [
+    93,
+    38
+  ],
+  "epochs_requested": 2,
+  "epochs_completed": 2,
+  "batch_size": 8,
+  "seed": 43,
+  "parameter_count": 459494,
+  "device": "CPU",
+  "training_seconds": 7.485451999999896,
+  "training_loss": [
+    296.437744140625,
+    274.6682434082031
+  ],
+  "validation_loss": [
+    273.8312683105469,
+    248.4884033203125
+  ],
+  "validation_cer": [
+    1.0909090909090908,
+    0.8636363636363636
+  ],
+  "selected_validation_cer": 0.8636363636363636,
+  "test": {
+    "status": "ok",
+    "samples": 8,
+    "exact_match_rate": 0.0,
+    "character_error_rate": 0.8333333333333334,
+    "iso_syntax_rate": 0.0,
+    "reference_characters": 48,
+    "edit_distance": 40,
+    "insertions": 0,
+    "deletions": 40,
+    "substitutions": 0
+  },
+  "test_by_reference_length": {
+    "6": {
+      "status": "ok",
+      "samples": 8,
+      "exact_match_rate": 0.0,
+      "character_error_rate": 0.8333333333333334,
+      "iso_syntax_rate": 0.0,
+      "reference_characters": 48,
+      "edit_distance": 40,
+      "insertions": 0,
+      "deletions": 40,
+      "substitutions": 0
+    }
+  },
+  "runtime": {
+    "python": "3.12.10",
+    "tensorflow": "2.20.0",
+    "opencv": "5.1.0",
+    "numpy": "2.5.5"
+  },
+  "executed_at_utc": "2026-12-15T09:27:22.751452+00:00",
+  "notes": "짧은 CPU Smoke Test 결과로, 대규모 데이터 또는 실제 컨테이너 OCR 성능을 대표하지 않습니다."
+}

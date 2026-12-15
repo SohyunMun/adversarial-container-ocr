@@ -1,4 +1,4 @@
-"""AI Hub 라벨을 이미지와 연결하고 일대일 IoU 매칭으로 검출을 평가합니다."""
+"""AI Hub JSON 라벨을 검증하고 IoU 기반 검출·OCR 평가를 수행합니다."""
 
 import json
 import math
@@ -6,43 +6,180 @@ from collections import Counter, defaultdict
 
 from evaluation import ocr_summary
 
+SUPPORTED_CLASSES = ("BIC", "TYPESIZE")
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
+
+
+class AnnotationRows(list):
+    """평가 대상 행과 지원하지 않는 라벨 경고를 함께 유지합니다."""
+
+    def __init__(self, rows=(), warnings=()):
+        super().__init__(rows)
+        self.warnings = list(warnings)
+
+
+def _cross(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _segments_intersect(a, b, c, d):
+    ab_c, ab_d = _cross(a, b, c), _cross(a, b, d)
+    cd_a, cd_b = _cross(c, d, a), _cross(c, d, b)
+
+    def on_segment(first, point, last):
+        return (min(first[0], last[0]) <= point[0] <= max(first[0], last[0]) and
+                min(first[1], last[1]) <= point[1] <= max(first[1], last[1]))
+
+    if ab_c == 0 and on_segment(a, c, b):
+        return True
+    if ab_d == 0 and on_segment(a, d, b):
+        return True
+    if cd_a == 0 and on_segment(c, a, d):
+        return True
+    if cd_b == 0 and on_segment(c, b, d):
+        return True
+    return (ab_c > 0) != (ab_d > 0) and (cd_a > 0) != (cd_b > 0)
+
+
+def polygon_errors(points, image_size=None):
+    """네 꼭짓점 Polygon의 좌표, 면적, 교차 및 영상 범위를 확인합니다."""
+    errors = []
+    if not isinstance(points, (list, tuple)) or len(points) != 4:
+        return ["polygon_must_have_four_points"]
+    normalized = []
+    for point in points:
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            return ["polygon_point_must_be_xy_pair"]
+        if any(type(value) not in (int, float) or not math.isfinite(value) for value in point):
+            return ["polygon_coordinates_must_be_finite_numbers"]
+        normalized.append((float(point[0]), float(point[1])))
+    if len(set(normalized)) != 4:
+        errors.append("polygon_has_duplicate_vertices")
+    if abs(sum(normalized[i][0] * normalized[(i + 1) % 4][1] -
+               normalized[(i + 1) % 4][0] * normalized[i][1] for i in range(4))) <= 1e-9:
+        errors.append("polygon_area_is_zero")
+    if _segments_intersect(normalized[0], normalized[1], normalized[2], normalized[3]) or \
+       _segments_intersect(normalized[1], normalized[2], normalized[3], normalized[0]):
+        errors.append("polygon_self_intersects_or_has_invalid_order")
+    turns = [_cross(normalized[index], normalized[(index + 1) % 4], normalized[(index + 2) % 4])
+             for index in range(4)]
+    if not (all(turn > 0 for turn in turns) or all(turn < 0 for turn in turns)):
+        errors.append("polygon_vertices_must_follow_convex_boundary_order")
+    if image_size is not None:
+        width, height = image_size
+        if any(x < 0 or y < 0 or x > width or y > height for x, y in normalized):
+            errors.append("polygon_outside_image_bounds")
+    return errors
+
+
+def validate_annotation_document(document, image_size=None):
+    """라벨 JSON 구조를 확인하고 유효한 BIC/TYPESIZE Annotation만 반환합니다."""
+    errors, warnings, truth = [], [], []
+    class_counts = Counter()
+    if not isinstance(document, dict):
+        return {"valid": False, "errors": [{"code": "root_must_be_object"}],
+                "warnings": [], "annotations": [], "class_counts": {}, "empty_annotations": False}
+    annotations = document.get("annotations")
+    if not isinstance(annotations, list):
+        return {"valid": False, "errors": [{"code": "annotations_must_be_array"}],
+                "warnings": [], "annotations": [], "class_counts": {}, "empty_annotations": False}
+    seen = set()
+    for index, item in enumerate(annotations):
+        prefix = {"annotation_index": index}
+        if not isinstance(item, dict) or not isinstance(item.get("bbox"), dict):
+            errors.append({**prefix, "code": "annotation_bbox_missing_or_invalid"})
+            continue
+        box = item["bbox"]
+        kind = box.get("classid")
+        if not isinstance(kind, str) or not kind.strip():
+            errors.append({**prefix, "code": "classid_missing_or_invalid"})
+            continue
+        if kind not in SUPPORTED_CLASSES:
+            warnings.append({**prefix, "code": "unsupported_class", "class": kind})
+            continue
+        points, text = box.get("points"), box.get("text")
+        problems = polygon_errors(points, image_size)
+        if problems:
+            errors.extend({**prefix, "class": kind, "code": problem} for problem in problems)
+            continue
+        if not isinstance(text, str) or not text.strip():
+            errors.append({**prefix, "class": kind, "code": "transcription_missing_or_empty"})
+            continue
+        key = (kind, tuple(tuple(float(value) for value in point) for point in points), text.strip())
+        if key in seen:
+            errors.append({**prefix, "class": kind, "code": "duplicate_annotation"})
+            continue
+        seen.add(key)
+        class_counts[kind] += 1
+        truth.append((kind, points, text.strip()))
+    return {"valid": not errors, "errors": errors, "warnings": warnings,
+            "annotations": truth, "class_counts": dict(class_counts),
+            "empty_annotations": not annotations}
+
 
 def read_annotations(path):
     document = json.loads(path.read_text(encoding="utf-8-sig"))
-    truth = []
-    for item in document.get("annotations", []):
-        box = item.get("bbox", {})
-        kind = box.get("classid")
-        if kind not in ("BIC", "TYPESIZE"):
-            continue
-        points, text = box.get("points", []), box.get("text")
-        if len(points) != 4 or any(
-            not isinstance(p, (list, tuple)) or len(p) != 2 or
-            any(type(v) not in (int, float) or not math.isfinite(v) for v in p)
-            for p in points
-        ):
-            raise ValueError("BIC and TYPESIZE annotations need four finite coordinate pairs.")
-        if not isinstance(text, str) or not text.strip():
-            raise ValueError("BIC and TYPESIZE annotations need nonempty transcription.")
-        truth.append((kind, points, text))
-    return truth
+    report = validate_annotation_document(document)
+    if report["errors"]:
+        first = report["errors"][0]
+        raise ValueError(f"Invalid annotation at index {first.get('annotation_index', '-')}: {first['code']}.")
+    return AnnotationRows(report["annotations"], report["warnings"])
 
 
 def labeled_images(annotations, label_root, image_root):
-    label_root = label_root.resolve()
-    files = sorted(annotations.rglob("*.json"))
-    if not files:
+    """상대 디렉터리·파일 stem 기준으로 JSON과 이미지를 일대일 연결합니다."""
+    pairs, issues = pair_labeled_files(annotations, label_root, image_root)
+    if issues:
+        raise ValueError(issues[0]["message"])
+    if not pairs:
         raise ValueError("No JSON annotations found.")
-    for label in files:
-        try:
-            relative = label.resolve().relative_to(label_root)
-        except ValueError as error:
-            raise ValueError("Each annotation must be inside the supplied label root.") from error
-        candidates = [image_root / relative.with_suffix(ext) for ext in (".jpg", ".JPG", ".jpeg", ".png")]
-        image = next((p for p in candidates if p.is_file()), None)
-        if image is None:
-            raise ValueError("No source image matches an annotation's relative path.")
+    for label, image in pairs:
         yield image, read_annotations(label)
+
+
+def pair_labeled_files(annotations, label_root, image_root):
+    """JSON 및 영상 파일을 매칭하고 누락·중복 경로를 반환합니다."""
+    label_root, image_root = label_root.resolve(), image_root.resolve()
+    labels = sorted((p for p in annotations.rglob("*") if p.is_file() and p.suffix.lower() == ".json"),
+                    key=lambda p: p.as_posix().casefold())
+    images = sorted((p for p in image_root.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS),
+                    key=lambda p: p.as_posix().casefold())
+    image_index = defaultdict(list)
+    for image in images:
+        image_index[image.relative_to(image_root).with_suffix("").as_posix().casefold()].append(image)
+    pairs, issues, seen = [], [], set()
+    paired = set()
+    for label in labels:
+        try:
+            relative = label.relative_to(label_root)
+        except ValueError:
+            issues.append({"code": "label_outside_root", "path": str(label),
+                           "message": "Annotation file is outside the supplied label root."})
+            continue
+        stem = relative.with_suffix("")
+        if stem.suffix.lower() in IMAGE_EXTENSIONS:
+            stem = stem.with_suffix("")
+        key = stem.as_posix().casefold()
+        if key in seen:
+            issues.append({"code": "duplicate_sample_path", "path": relative.as_posix(),
+                           "message": "Multiple annotations resolve to the same sample path."})
+            continue
+        seen.add(key)
+        candidates = image_index.get(key, [])
+        if not candidates:
+            issues.append({"code": "image_missing", "path": relative.as_posix(),
+                           "message": "No supported image matches this annotation."})
+        elif len(candidates) > 1:
+            issues.append({"code": "image_match_ambiguous", "path": relative.as_posix(),
+                           "message": "Annotation resolves to multiple image files."})
+        else:
+            pairs.append((label, candidates[0]))
+            paired.add(candidates[0])
+    for image in images:
+        if image not in paired:
+            issues.append({"code": "label_missing", "path": str(image),
+                           "message": "No JSON annotation matches this image."})
+    return pairs, issues
 
 
 def polygon_iou(first, second):
@@ -60,6 +197,8 @@ def polygon_iou(first, second):
 
 
 def qualifying_overlaps(truth, detections, minimum_iou):
+    if not math.isfinite(minimum_iou) or not 0 < minimum_iou <= 1:
+        raise ValueError("IoU threshold must be finite and in (0, 1].")
     scores = []
     for ti, (truth_class, points, _) in enumerate(truth):
         for di, (found_class, (x, y, w, h)) in enumerate(detections):
@@ -72,6 +211,7 @@ def qualifying_overlaps(truth, detections, minimum_iou):
 
 
 def assign_matches(scores):
+    """IoU가 높은 쌍부터 선택하고 동점은 정답·검출 인덱스 순으로 정합니다."""
     used_truth, used_detections, matches = set(), set(), {}
     for overlap, ti, di in sorted(scores, key=lambda value: (-value[0], value[1], value[2])):
         if ti not in used_truth and di not in used_detections:
@@ -88,38 +228,82 @@ def match_boxes(truth, detections, minimum_iou):
 def detection_summary(true_positives, false_positives, false_negatives):
     tp, fp, fn = true_positives, false_positives, false_negatives
     return {
+        "status": "ok" if tp + fp + fn else "no_targets",
         "tp": tp, "fp": fp, "fn": fn,
-        "precision": tp / (tp + fp) if tp + fp else 0.0,
-        "recall": tp / (tp + fn) if tp + fn else 0.0,
-        "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else 0.0,
+        "precision": tp / (tp + fp) if tp + fp else None,
+        "recall": tp / (tp + fn) if tp + fn else None,
+        "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,
     }
 
 
 def annotation_summary(images, load_image, detect, read_crop, minimum_iou):
-    count = 0
+    if not math.isfinite(minimum_iou) or not 0 < minimum_iou <= 1:
+        raise ValueError("IoU threshold must be finite and in (0, 1].")
+    image_count = processed = 0
     truth_counts, found_counts, duplicates = Counter(), Counter(), Counter()
     overlaps, pairs, matched_pairs = defaultdict(list), defaultdict(list), defaultdict(list)
+    failures, warnings, sample_results = [], [], []
     for path, truth in images:
-        image = load_image(path)
-        detections = detect(image)
+        image_count += 1
+        warnings.extend({**warning, "sample": str(path)} for warning in getattr(truth, "warnings", ()))
+        try:
+            image = load_image(path)
+        except Exception as error:
+            failures.append({"sample": str(path), "status": "image_error", "error": str(error)})
+            sample_results.append({"sample": str(path), "status": "image_error",
+                                   "truth_count": len(truth), "detections": None, "matches": None})
+            continue
+        image_size = ((image.shape[1], image.shape[0])
+                      if hasattr(image, "shape") and len(image.shape) >= 2 else None)
+        invalid = [(index, polygon_errors(points, image_size))
+                   for index, (_, points, _) in enumerate(truth)]
+        invalid = [(index, errors) for index, errors in invalid if errors]
+        if invalid:
+            failures.append({"sample": str(path), "status": "invalid_annotation",
+                             "annotations": [{"annotation_index": index, "errors": errors}
+                                             for index, errors in invalid]})
+            sample_results.append({"sample": str(path), "status": "invalid_annotation",
+                                   "truth_count": len(truth), "detections": None, "matches": None})
+            continue
+        truth_counts.update(kind for kind, _, _ in truth)
+        processed += 1
+        detector_failed = False
+        try:
+            detections = detect(image)
+        except Exception as error:
+            failures.append({"sample": str(path), "status": "detection_error", "error": str(error)})
+            detections = []
+            detector_failed = True
         scores = qualifying_overlaps(truth, detections, minimum_iou)
         matches = assign_matches(scores)
         used = {di for di, _ in matches.values()}
         duplicate_indices = {di for _, ti, di in scores if ti in matches and di not in used}
         duplicates.update(detections[di][0] for di in duplicate_indices)
-        truth_counts.update(kind for kind, _, _ in truth)
         found_counts.update(kind for kind, _ in detections)
-        count += 1
+        sample_status = "detection_error" if detector_failed else "completed"
+        if not detector_failed and truth and not matches:
+            sample_status = "detection_failed"
+        elif not detector_failed and len(matches) < len(truth):
+            sample_status = "partial_detection"
         for i, (kind, _, text) in enumerate(truth):
             prediction = ""
             if i in matches:
                 di, overlap = matches[i]
                 overlaps[kind].append(overlap)
-                prediction = read_crop(image, detections[di][1])
+                try:
+                    prediction = read_crop(image, detections[di][1])
+                    if not isinstance(prediction, str):
+                        raise TypeError("Recognizer output must be a string.")
+                except Exception as error:
+                    failures.append({"sample": str(path), "annotation_index": i,
+                                     "status": "recognition_error", "error": str(error)})
+                    prediction = ""
+                    sample_status = "recognition_error"
                 matched_pairs[kind].append((text, prediction))
             pairs[kind].append((text, prediction))
-    if not pairs:
-        raise ValueError("BIC 또는 TYPESIZE 라벨이 필요합니다.")
+        sample_results.append({"sample": str(path), "status": sample_status,
+                               "truth_count": len(truth), "detections": len(detections),
+                               "matches": len(matches)})
 
     def stats(tp, found, truth_count, ious, duplicate_count):
         return {**detection_summary(tp, found - tp, truth_count - tp),
@@ -142,8 +326,19 @@ def annotation_summary(images, load_image, detect, read_crop, minimum_iou):
             report[kind] = summary
         return report
 
+    error_count = len(failures)
     return {
-        "images": count, "iou_threshold": minimum_iou,
+        "status": "no_samples" if not image_count else "partial" if error_count else "completed",
+        "images": image_count,
+        "processing": {"images_seen": image_count, "images_processed": processed,
+                       "images_failed": sum(r["status"] == "image_error" for r in sample_results),
+                       "invalid_annotation_samples": sum(r["status"] == "invalid_annotation" for r in sample_results),
+                       "detection_error_samples": sum(r["status"] == "detection_error" for r in sample_results),
+                       "detection_failed_samples": sum(r["status"] == "detection_failed" for r in sample_results),
+                       "partial_detection_samples": sum(r["status"] == "partial_detection" for r in sample_results),
+                       "recognition_failures": sum(e["status"] == "recognition_error" for e in failures)},
+        "samples": sample_results, "errors": failures, "warnings": warnings,
+        "iou_threshold": minimum_iou,
         "detection": {**stats(len(all_ious), sum(found_counts.values()), sum(truth_counts.values()),
                               all_ious, sum(duplicates.values())), "by_class": by_class},
         "recognition": recognize(pairs), "recognition_matched": recognize(matched_pairs),

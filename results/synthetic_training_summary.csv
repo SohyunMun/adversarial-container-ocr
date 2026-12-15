@@ -1,0 +1,4 @@
+record_type,epoch,samples,training_loss,validation_loss,validation_cer,exact_match_rate,character_error_rate,reference_characters,edit_distance,device,training_seconds,parameter_count
+epoch,1,,296.437744140625,273.8312683105469,1.0909090909090908,,,,,,,
+epoch,2,,274.6682434082031,248.4884033203125,0.8636363636363636,,,,,,,
+test,,8,,,,0.0,0.8333333333333334,48,40,CPU,7.485451999999896,459494
