@@ -289,40 +289,83 @@ def _read_csv(path):
 
 
 def plot_robustness_results(paper_csv, timing_csv, path):
-    """논문 표와 별도 JSMA 실행 집계를 구분해 그립니다."""
-    import numpy as np
+    """논문 보고 집계와 별도 실행 시간을 출처별로 표시합니다."""
+    import math
 
     plt = _pyplot()
     paper = _read_csv(paper_csv)
     timings = _read_csv(timing_csv)
-    if not paper or not timings:
-        raise ValueError("논문 결과와 별도 시간 집계 CSV에 행이 필요합니다.")
+    if not paper:
+        raise ValueError("논문 결과 CSV에 행이 필요합니다.")
+    jsma_rows = [row for row in timings if row.get("method") == "JSMA"]
+    if len(jsma_rows) != 1:
+        raise ValueError("별도 시간 CSV에는 JSMA 행이 하나 있어야 합니다.")
+
+    numeric_fields = ("success_rate_pct", "reported_mean_l2",
+                      "reported_mean_modified_pixels", "mean_time_seconds")
+    for row in paper:
+        if not row.get("method"):
+            raise ValueError("논문 결과의 method 값은 비어 있을 수 없습니다.")
+        for field in numeric_fields:
+            value = float(row[field])
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"논문 결과의 {field} 값은 유한한 0 이상이어야 합니다.")
+    paper_jsma = [row for row in paper if row["method"] == "JSMA"]
+    if len(paper_jsma) != 1:
+        raise ValueError("논문 결과 CSV에는 JSMA 행이 하나 있어야 합니다.")
+
+    timing = jsma_rows[0]
+    separate_fields = ("samples", "successes", "mean_time_seconds_all_images",
+                       "mean_time_seconds_success_only_recomputed")
+    if int(timing["samples"]) < 1 or int(timing["successes"]) < 0:
+        raise ValueError("별도 JSMA 집계의 표본 수가 유효하지 않습니다.")
+    times = [float(paper_jsma[0]["mean_time_seconds"]),
+             float(timing["mean_time_seconds_all_images"]),
+             float(timing["mean_time_seconds_success_only_recomputed"])]
+    if any(not math.isfinite(value) or value < 0 for value in times):
+        raise ValueError("JSMA 실행 시간은 유한한 0 이상이어야 합니다.")
+
     korean = _configure_font()
-    fig, axes = plt.subplots(1, 3, figsize=(13, 4.2), layout="constrained")
-    fig.suptitle(_label("기존 논문 표와 별도 실행의 집계", "Published and separate-run aggregates", korean))
+    fig, axes = plt.subplots(1, 4, figsize=(17, 4.7), layout="constrained")
+    fig.suptitle(_label("기존 논문 집계와 별도 JSMA 실행 기록",
+                        "Published aggregates and separate JSMA run", korean))
     methods = [row["method"] for row in paper]
-    success = [float(row["success_rate_pct"]) for row in paper]
-    axes[0].bar(methods, success, color="#3976a8")
-    axes[0].set_ylim(0, 100)
-    axes[0].set_title(_label("논문 표의 공격 성공률", "Success rate in paper table", korean))
-    axes[0].set_ylabel(_label("성공률 (%)", "Success rate (%)", korean))
-    modified = [float(row["reported_mean_modified_pixels"]) for row in paper]
-    axes[1].bar(methods, modified, color="#55936d")
-    axes[1].set_yscale("log")
-    axes[1].set_title(_label("논문 표의 변경 픽셀 보고값", "Reported modified-pixel values", korean))
-    axes[1].set_ylabel(_label("로그 스케일 · 논문 보고값", "Log scale · reported values", korean))
-    jsma = next((row for row in timings if row["method"] == "JSMA"), None)
-    paper_jsma = next(row for row in paper if row["method"] == "JSMA")
-    if jsma is None:
-        raise ValueError("별도 실행 집계에 JSMA 행이 없습니다.")
+    panels = (
+        ("success_rate_pct", _label("논문 표 성공률", "Published success rate", korean),
+         _label("성공률 (%)", "Success rate (%)", korean), "#3976a8", False),
+        ("reported_mean_l2", _label("논문 표 L2 보고값", "Reported L2 values", korean),
+         _label("논문 보고값 · 단위 미확인", "Reported values · unit unspecified", korean), "#d47a45", False),
+        ("reported_mean_modified_pixels", _label("변경 픽셀 관련 보고값", "Reported modified-pixel values", korean),
+         _label("논문 보고값 · 로그 스케일", "Reported values · log scale", korean), "#55936d", True),
+    )
+    for axis, (field, title, ylabel, color, logarithmic) in zip(axes[:3], panels):
+        values = [float(row[field]) for row in paper]
+        bars = axis.bar(methods, values, color=color)
+        axis.set_title(title)
+        axis.set_ylabel(ylabel)
+        if logarithmic:
+            if any(value <= 0 for value in values):
+                raise ValueError("로그 그래프의 변경 픽셀 보고값은 양수여야 합니다.")
+            axis.set_yscale("log")
+        elif field == "success_rate_pct":
+            axis.set_ylim(0, 110)
+        for bar, value in zip(bars, values):
+            y = value * 1.08 if logarithmic else value + max(values) * .025
+            axis.annotate(f"{value:,.2f}", (bar.get_x() + bar.get_width() / 2, y),
+                          ha="center", va="bottom", fontsize=8)
+        axis.grid(axis="y", alpha=.2)
+
     labels = [_label("논문 표", "Paper table", korean),
-              _label("별도 실행 전체 표본", "Separate run: all", korean),
-              _label("별도 실행 성공 표본", "Separate run: successes", korean)]
-    values = [float(paper_jsma["mean_time_seconds"]),
-              float(jsma["mean_time_seconds_all_images"]),
-              float(jsma["mean_time_seconds_success_only_recomputed"])]
-    axes[2].bar(labels, values, color=("#3976a8", "#d47a45", "#b84d4d"))
-    axes[2].tick_params(axis="x", labelrotation=18)
-    axes[2].set_title(_label("JSMA 평균 실행 시간", "JSMA mean runtime", korean))
-    axes[2].set_ylabel(_label("초", "Seconds", korean))
+              _label(f"별도 전체 ({timing['samples']}장)",
+                     f"Separate: all ({timing['samples']})", korean),
+              _label(f"별도 성공 ({timing['successes']}장)",
+                     f"Separate: successes ({timing['successes']})", korean)]
+    bars = axes[3].bar(labels, times, color=("#3976a8", "#d47a45", "#b84d4d"))
+    axes[3].set_title(_label("JSMA 평균 시간 · 출처별 집계", "JSMA mean time · separate sources", korean))
+    axes[3].set_ylabel(_label("초", "Seconds", korean))
+    axes[3].tick_params(axis="x", labelrotation=18)
+    for bar, value in zip(bars, times):
+        axes[3].annotate(f"{value:,.2f}", (bar.get_x() + bar.get_width() / 2, bar.get_height()),
+                         xytext=(0, 4), textcoords="offset points", ha="center", va="bottom", fontsize=8)
+    axes[3].grid(axis="y", alpha=.2)
     return _save(fig, path)

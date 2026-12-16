@@ -1,40 +1,40 @@
-# 시스템 구조
+# 시스템 구성
 
-이 저장소의 런타임은 승인된 로컬 이미지·라벨 또는 사용자가 준비한 모델 파일을 입력으로 받습니다. 데이터 검증과 추론은 각각 독립 CLI로 수행하고, 분석용 합성 사례와 기존 집계 분석은 연구 가중치 없이 실행됩니다.
+저장소는 두 흐름을 구분합니다. 하나는 준비된 입력에 실행할 수 있는 OCR 평가 CLI이고, 다른 하나는 보관된 집계 CSV에서 논문 결과와 평가 통계를 분석하는 경로입니다. 후자는 모델 추론이나 공격 실행을 호출하지 않습니다.
 
 ```mermaid
 flowchart TD
-    A[로컬 이미지 + AI Hub JSON] --> B[prepare_dataset.py]
-    A2[Manifest CSV] --> B
-    B --> B1[연결·이미지·Polygon 검증]
-    B1 --> B2[로컬 JSON·CSV 집계]
-    A --> C[recognize.py]
-    A2 --> C
-    C --> D[OpenCV DNN YOLOv4]
-    D --> E[BIC / TYPESIZE ROI]
-    E --> F[회전·회색조·크기 조정]
-    F --> G[CRNN 문자 점수]
-    G --> H[CTC 디코딩]
+    A[로컬 이미지와 JSON Annotation] --> B[prepare_dataset.py]
+    M[image,reference Manifest] --> B
+    B --> C[입력·라벨 검증 보고서]
+    A --> D[recognize.py]
+    M --> D
+    Y[사용자 YOLOv4 파일] --> D
+    Cn[사용자 CRNN 파일] --> D
+    D --> E[OpenCV DNN YOLOv4]
+    E --> F[BIC / TYPESIZE ROI]
+    F --> G[회전·회색조·크기 조정]
+    G --> H[CRNN 및 CTC 디코딩]
     H --> I[annotations.py / evaluation.py]
     I --> J[실행별 JSON·CSV]
-    K[analysis.py 합성 사례] --> I
-    J --> L[visualization.py]
-    K --> L
-    M[논문 집계 CSV] --> L
+    R[기존 논문 및 JSMA 집계 CSV] --> K[analysis.py / visualization.py]
+    J --> K
 ```
 
-## 모듈 입력과 출력
+## 모듈 역할
 
-| 모듈 | 입력 | 출력 |
+| 모듈 | 입력 | 역할 |
 | --- | --- | --- |
-| `prepare_dataset.py` | 이미지 루트와 JSON 라벨 또는 `image,reference` Manifest | 덮어쓰지 않는 로컬 검증 JSON·CSV |
-| `recognize.py` | 이미지·Annotation/Manifest와 사용자가 준비한 YOLO·CRNN 모델 | 실행별 설정, 평가 JSON, 지표·오류 CSV |
-| `annotations.py` | JSON Annotation과 검출 박스 | IoU 매칭, Detection 및 단계별 OCR 집계 |
-| `evaluation.py` | 참조·예측 문자열 쌍 | Exact Match, CER, 편집 오류와 길이별 집계 |
-| `analysis.py` | 결정적 합성 박스와 문자열 | 합성 파이프라인 집계 및 그래프 입력 |
-| `visualization.py` | 데이터 검증·평가·논문 집계 JSON/CSV | 공유 가능한 집계 그래프 |
-| `experiments/synthetic_text.py` | 일반 영문 단어 영상 생성 규칙 | 소규모 CRNN 학습 로그, 로컬 체크포인트와 Test 집계 |
+| `prepare_dataset.py` | 로컬 이미지와 JSON 또는 `image,reference` Manifest | 경로, 이미지, Annotation, Polygon, 중복 조건을 검사하고 로컬 보고서를 작성 |
+| `recognize.py` | 이미지·Annotation 또는 Manifest와 사용자가 준비한 모델 파일 | 추론 및 실행별 JSON·CSV 기록 |
+| `annotations.py` | JSON Annotation, 검출기, 문자 인식기 | IoU 매칭, Detection 지표, 매칭된 문자와 전체 정답 기준 OCR 지표 |
+| `evaluation.py` | 정답·예측 문자열 | Exact Match, CER, 문자 편집 수와 길이별 통계 |
+| `analysis.py` | 기존 집계 파일 또는 합성 검증 사례 | 집계 결과를 정리해 비교·시각화 입력으로 제공 |
+| `visualization.py` | 평가 JSON/CSV, 논문 및 별도 실행 집계 | 데이터 종류에 맞는 그래프 생성 |
+| `experiments/synthetic_text.py` | 일반 영문 문자 합성 규칙 | 별도 소규모 CRNN 소프트웨어 검증 예제 |
 
-`recognize.py`에서 `--manifest`는 인식 정답을 평가하지만 위치 정답이 없으므로 Detection 지표를 만들지 않습니다. `--images`는 무라벨 추론 전용이며 Accuracy와 CER를 생성하지 않습니다. Annotation 입력에서만 IoU 기준 matched-only와 전체 정답 OCR 집계를 제공합니다.
+## 실행 범위
 
-실제 AI Hub 모델 학습 경로, 연구 가중치 로딩 호환성 또는 전체 논문 실험 재현을 검증한 것으로 표시하지 않습니다. [평가 정의](methodology.md)
+Manifest의 `image,reference` 입력은 문자열 인식 지표에 필요한 정답만 제공합니다. 이 경로에서는 검출 위치 정답이 없으므로 Detection Precision·Recall·F1이나 IoU를 계산하지 않습니다. 이미지와 Annotation을 함께 제공할 때는 IoU 매칭 결과를 이용해 검출 및 OCR 통계를 계산합니다.
+
+논문 집계 분석 경로는 저장소의 기존 CSV를 읽어 표시하는 기능입니다. 개별 입력의 논문 결과 재생성, 공격 실행, 연구 당시 모델의 호환성 검증은 포함하지 않습니다. 현재 저장소에 실제 연구 데이터와 가중치가 없으므로 그 기능을 수행했다고 주장하지 않습니다. [평가 범위와 실패 상태](methodology.md)

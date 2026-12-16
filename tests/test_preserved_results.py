@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from analysis import synthetic, write_csv
+from visualization import plot_robustness_results
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +36,18 @@ class PreservedResultsTests(unittest.TestCase):
             with generated.open(encoding="utf-8-sig", newline="") as stream:
                 generated_rows = list(csv.reader(stream))
             self.assertEqual(generated_rows, stored_rows)
+
+    def test_published_robustness_graph_is_generated_from_result_csvs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            figure = Path(directory) / "published_results.png"
+            created = plot_robustness_results(
+                ROOT / "results/paper_results.csv",
+                ROOT / "results/jsma_timing_summary.csv",
+                figure,
+            )
+            self.assertEqual(created, figure)
+            self.assertGreater(figure.stat().st_size, 0)
+            self.assertEqual(figure.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 
 
 if __name__ == "__main__":
