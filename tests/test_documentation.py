@@ -24,12 +24,11 @@ class DocumentationTests(unittest.TestCase):
                     self.assertTrue((markdown.parent / relative).resolve().exists())
 
     def test_documented_command_line_programs_show_help(self):
-        for script in ("prepare_dataset.py", "recognize.py", "analysis.py", "evaluation.py", "train_recognizer.py",
-                       "-m experiments.scale_training", "scripts/verify_gpu_runtime.py"):
+        for script in ("prepare_dataset.py", "recognize.py", "analysis.py", "evaluation.py", "train_recognizer.py"):
             command = [sys.executable, *script.split(), "--help"]
             with self.subTest(script=script):
                 result = subprocess.run(command, cwd=ROOT,
-                                        text=True, capture_output=True, check=False)
+                                        text=True, encoding="utf-8", capture_output=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("usage:", result.stdout.lower())
 

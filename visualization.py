@@ -91,7 +91,8 @@ def plot_ocr_report(report, path):
             (end_to_end, _label("전체 정답", "All ground truth", korean), "#d47a45"),
         )):
             values = [source.get(name, {}).get("character_error_rate") for name in classes]
-            axes[1].bar(x + (offset - .5) * width, [np.nan if v is None else v for v in values],
+            axes[1].bar(x + (offset - .5) * width,
+                        [np.nan if value is None else 100 * value for value in values],
                         width, label=label, color=color)
         axes[1].set_xticks(x, classes)
         axes[1].legend(frameon=False, fontsize=8)
@@ -100,7 +101,7 @@ def plot_ocr_report(report, path):
                      ha="center", va="center", transform=axes[1].transAxes)
         axes[1].set_xticks([])
     axes[1].set_title(_label("정답 범위별 CER", "CER by evaluation scope", korean))
-    axes[1].set_ylabel("CER")
+    axes[1].set_ylabel(_label("문자 오류율 (%)", "Character error rate (%)", korean))
 
     operations = ("insertions", "deletions", "substitutions")
     operation_names = [_label("삽입", "Insertion", korean),
@@ -153,133 +154,15 @@ def plot_training_history(report, path):
                   label=_label("학습", "Training", korean))
     axes[0].plot(epochs, report.get("validation_loss", []), marker="o",
                   label=_label("검증", "Validation", korean))
-    axes[0].set_title(_label("학습 및 검증 CTC Loss", "Training and validation CTC loss", korean))
+    axes[0].set_title(_label("학습·검증 CTC 손실", "Training and validation CTC loss", korean))
     axes[0].set_xlabel(_label("에폭", "Epoch", korean))
-    axes[0].set_ylabel("Loss")
+    axes[0].set_ylabel(_label("CTC 손실", "CTC loss", korean))
     axes[0].legend(frameon=False)
-    axes[1].plot(epochs, report.get("validation_cer", []), marker="o", color="#d47a45")
+    axes[1].plot(epochs, [100 * value for value in report.get("validation_cer", [])],
+                 marker="o", color="#d47a45")
     axes[1].set_title(_label("검증 CER", "Validation CER", korean))
     axes[1].set_xlabel(_label("에폭", "Epoch", korean))
-    axes[1].set_ylabel("CER")
-    return _save(fig, path)
-
-
-def plot_scale_comparison(rows, path):
-    """실제로 완료된 합성 문자 영상 학습 규모의 Test 집계를 비교합니다."""
-    import math
-
-    rows = list(rows)
-    required = ("train_samples", "test_cer", "test_exact_match_rate", "training_seconds")
-    if not rows:
-        raise ValueError("완료된 학습 실험 집계가 하나 이상 필요합니다.")
-    for row in rows:
-        if any(row.get(key) is None for key in required):
-            raise ValueError("규모 비교에는 학습 표본 수, Test CER, Exact Match Rate, 학습 시간이 필요합니다.")
-        if (type(row["train_samples"]) is not int or row["train_samples"] < 1
-                or any(not math.isfinite(float(row[key])) for key in required[1:])
-                or float(row["test_cer"]) < 0
-                or not 0 <= float(row["test_exact_match_rate"]) <= 1
-                or float(row["training_seconds"]) < 0):
-            raise ValueError("규모 비교 집계에 유효하지 않은 값이 있습니다.")
-
-    plt = _pyplot()
-    korean = _configure_font()
-    rows.sort(key=lambda row: (row["train_samples"], row.get("started_at_utc", "")))
-    samples = [row["train_samples"] for row in rows]
-    fig, axes = plt.subplots(1, 3, figsize=(11, 3.8), layout="constrained")
-    fig.suptitle(_label("일반 OCR 합성 학습 규모별 Test 비교", "Synthetic OCR test metrics by training-set size", korean))
-    series = (
-        ("test_cer", _label("Test CER", "Test CER", korean), "#d47a45"),
-        ("test_exact_match_rate", _label("Test Exact Match Rate", "Test exact-match rate", korean), "#3976a8"),
-        ("training_seconds", _label("학습 시간 (초)", "Training time (seconds)", korean), "#55936d"),
-    )
-    for axis, (key, label, color) in zip(axes, series):
-        axis.plot(samples, [float(row[key]) for row in rows], marker="o", color=color)
-        axis.set_xlabel(_label("Train 표본 수", "Training samples", korean))
-        axis.set_ylabel(label)
-        axis.set_xticks(samples)
-        axis.tick_params(axis="x", labelrotation=20)
-        axis.grid(axis="y", alpha=.25)
-    return _save(fig, path)
-
-
-def plot_scale_training_summary(rows, path):
-    """Plot completed GPU scale metrics using public aggregate rows."""
-    import math
-
-    rows = sorted(list(rows), key=lambda row: int(row["train_samples"]))
-    required = ("train_samples", "validation_cer", "test_cer", "test_exact_match_rate",
-                "training_seconds", "total_training_steps")
-    if not rows or any(any(row.get(key) is None for key in required) for row in rows):
-        raise ValueError("Completed scale rows must include validation, test, runtime, and step metrics.")
-    for row in rows:
-        if any(not math.isfinite(float(row[key])) for key in required):
-            raise ValueError("Scale summary contains a non-finite metric.")
-
-    plt = _pyplot()
-    korean = _configure_font()
-    samples = [int(row["train_samples"]) for row in rows]
-    fig, axes = plt.subplots(2, 2, figsize=(10, 7), layout="constrained")
-    fig.suptitle(_label("일반 OCR 합성 학습 규모 비교", "Synthetic OCR training scale comparison", korean))
-
-    axes[0, 0].plot(samples, [float(row["validation_cer"]) for row in rows],
-                    marker="o", label=_label("검증 CER", "Validation CER", korean))
-    axes[0, 0].plot(samples, [float(row["test_cer"]) for row in rows],
-                    marker="s", label=_label("Test CER", "Test CER", korean))
-    axes[0, 0].set_xlabel(_label("Train 표본 수", "Training samples", korean))
-    axes[0, 0].set_ylabel("CER")
-    axes[0, 0].legend()
-    axes[0, 0].grid(axis="y", alpha=.25)
-
-    axes[0, 1].plot(samples, [float(row["test_exact_match_rate"]) for row in rows],
-                    marker="o", color="#3976a8")
-    axes[0, 1].set_xlabel(_label("Train 표본 수", "Training samples", korean))
-    axes[0, 1].set_ylabel(_label("Test 완전 일치율", "Test exact-match rate", korean))
-    axes[0, 1].grid(axis="y", alpha=.25)
-
-    axes[1, 0].plot(samples, [float(row["training_seconds"]) for row in rows],
-                    marker="o", color="#55936d")
-    axes[1, 0].set_xlabel(_label("Train 표본 수", "Training samples", korean))
-    axes[1, 0].set_ylabel(_label("학습 시간 (초)", "Training time (seconds)", korean))
-    axes[1, 0].grid(axis="y", alpha=.25)
-
-    axes[1, 1].plot(samples, [int(row["total_training_steps"]) for row in rows],
-                    marker="o", color="#d47a45")
-    axes[1, 1].set_xlabel(_label("Train 표본 수", "Training samples", korean))
-    axes[1, 1].set_ylabel(_label("전체 학습 Step", "Total training steps", korean))
-    axes[1, 1].grid(axis="y", alpha=.25)
-    for axis in axes.flat:
-        axis.set_xticks(samples)
-    return _save(fig, path)
-
-
-def plot_scale_history(rows, path):
-    """Plot per-epoch training and validation loss for completed scale runs."""
-    rows = list(rows)
-    if not rows:
-        raise ValueError("Completed scale history rows are required.")
-    plt = _pyplot()
-    korean = _configure_font()
-    sizes = sorted({int(row["train_samples"]) for row in rows})
-    colors = {size: plt.get_cmap("tab10")(index) for index, size in enumerate(sizes)}
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
-    fig.suptitle(_label("학습 규모별 Loss", "Loss by training scale", korean))
-    for size in sizes:
-        selected = sorted((row for row in rows if int(row["train_samples"]) == size),
-                          key=lambda row: int(row["epoch"]))
-        epochs = [int(row["epoch"]) for row in selected]
-        color = colors[size]
-        axes[0].plot(epochs, [float(row["training_loss"]) for row in selected],
-                     marker="o", color=color, label=f"{size:,}")
-        axes[1].plot(epochs, [float(row["validation_loss"]) for row in selected],
-                     marker="o", color=color, label=f"{size:,}")
-    axes[0].set_title(_label("학습 Loss", "Training loss", korean))
-    axes[1].set_title(_label("검증 Loss", "Validation loss", korean))
-    for axis in axes:
-        axis.set_xlabel(_label("Epoch", "Epoch", korean))
-        axis.set_ylabel("Loss")
-        axis.grid(alpha=.25)
-        axis.legend(title=_label("Train 표본", "Training samples", korean))
+    axes[1].set_ylabel(_label("문자 오류율 (%)", "Character error rate (%)", korean))
     return _save(fig, path)
 
 

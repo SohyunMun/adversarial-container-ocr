@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest import mock
 
 from annotations import annotation_summary, labeled_images, read_annotations
-from recognizer import ORIGINAL_SYMBOLS, build_crnn, decode_original, load_original_weights, load_recognizer, select_score_output
+from recognizer import (ORIGINAL_SYMBOLS, build_crnn, ctc_minimum_timesteps, decode_original,
+                        load_original_weights, load_recognizer, select_score_output)
 
 HAS_CV = all(importlib.util.find_spec(name) for name in ("cv2", "numpy"))
 HAS_TF = all(importlib.util.find_spec(name) for name in ("tensorflow", "tf_keras"))
@@ -71,6 +72,14 @@ class AnnotationTests(unittest.TestCase):
             self.assertEqual(report["processing"]["evaluation_unavailable_samples"], 2)
             self.assertEqual(report["evaluation_scope"]["model_metric_annotation_denominator"], 1)
             self.assertEqual(report["recognition"]["BIC"]["deletions"], 3)
+
+
+class RecognizerUtilityTests(unittest.TestCase):
+    def test_ctc_alignment_accounts_for_adjacent_repeated_characters(self):
+        self.assertEqual(ctc_minimum_timesteps("CLOUD"), 5)
+        self.assertEqual(ctc_minimum_timesteps("BOOK"), 5)
+        with self.assertRaises(ValueError):
+            ctc_minimum_timesteps("")
 
 
 @unittest.skipUnless(HAS_CV, "optional OpenCV runtime is not installed")

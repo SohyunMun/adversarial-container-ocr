@@ -1,2 +1,0 @@
-# WSL2/Linux 전용: CUDA·cuDNN 런타임은 TensorFlow 2.20의 공식 pip extra로 설치합니다.
-tensorflow[and-cuda]==2.20.*

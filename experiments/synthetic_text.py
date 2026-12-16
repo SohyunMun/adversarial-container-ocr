@@ -48,43 +48,6 @@ def synthetic_image(text, sample_index=0):
     return resized.astype(np.float32)[..., None] / 255.0
 
 
-def synthetic_training_image(text, sample_index=0):
-    """Fit a varied built-in Hershey rendering into the CRNN input canvas."""
-    if not isinstance(text, str) or not text or len(text) > CRNN_MAX_LENGTH:
-        raise ValueError(f"Text must contain 1 to {CRNN_MAX_LENGTH} characters.")
-    if any(character not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" for character in text):
-        raise ValueError("Synthetic OCR training accepts uppercase A-Z only.")
-
-    width, height = CRNN_INPUT_SIZE
-    canvas_width, canvas_height, margin = 340, 64, 5
-    canvas = np.full((canvas_height, canvas_width), 255, dtype=np.uint8)
-    fonts = (cv2.FONT_HERSHEY_SIMPLEX, cv2.FONT_HERSHEY_DUPLEX,
-             cv2.FONT_HERSHEY_COMPLEX, cv2.FONT_HERSHEY_TRIPLEX,
-             cv2.FONT_HERSHEY_COMPLEX_SMALL, cv2.FONT_HERSHEY_PLAIN)
-    font = fonts[sample_index % len(fonts)]
-    thickness = 1 + (sample_index // len(fonts)) % 3
-    scale = (0.85, 1.0, 1.15, 1.3)[sample_index % 4]
-    max_text_width = canvas_width - 2 * margin
-    max_text_height = canvas_height - 2 * margin
-
-    while True:
-        (text_width, text_height), baseline = cv2.getTextSize(text, font, scale, thickness)
-        if text_width <= max_text_width and text_height + baseline <= max_text_height:
-            break
-        scale *= 0.95
-        if scale < 0.12:
-            raise ValueError("Text cannot fit inside the synthetic training canvas.")
-
-    x = (canvas_width - text_width) // 2
-    y = (canvas_height - text_height - baseline) // 2 + text_height
-    if x < margin or x + text_width > canvas_width - margin or y - text_height < margin:
-        raise RuntimeError("Text renderer produced a clipped training sample.")
-    cv2.putText(canvas, text, (x, y), font, scale, 0, thickness, cv2.LINE_AA)
-    vertical = cv2.rotate(canvas, cv2.ROTATE_90_CLOCKWISE)
-    resized = cv2.resize(vertical, (width, height), interpolation=cv2.INTER_AREA)
-    return resized.astype(np.float32)[..., None] / 255.0
-
-
 def _encode(words):
     features = np.stack([synthetic_image(word, index) for index, word in enumerate(words)])
     labels = np.zeros((len(words), CRNN_MAX_LENGTH), dtype=np.float32)
@@ -116,7 +79,7 @@ def _unique_output(root):
 
 
 def _configure_device(tf, requested):
-    """TensorFlow GPU를 확인하고 memory growth를 적용합니다."""
+    """TensorFlow 장치를 선택하고 GPU 메모리 증가 설정을 적용합니다."""
     if requested not in ("auto", "cpu", "gpu"):
         raise ValueError("device는 auto, cpu 또는 gpu여야 합니다.")
     gpus = tf.config.list_physical_devices("GPU")
