@@ -22,7 +22,7 @@ class PreservedResultsTests(unittest.TestCase):
     def test_published_and_original_aggregate_files_keep_their_hashes(self):
         for relative, expected in PROTECTED_RESULTS.items():
             with self.subTest(path=relative):
-                # Git preserves LF blobs; normalize Windows checkout CRLF before comparing.
+                # Git Blob의 LF 형식과 비교할 수 있도록 Windows 체크아웃의 CRLF를 정규화합니다.
                 data = (ROOT / relative).read_bytes().replace(b"\r\n", b"\n")
                 actual = hashlib.sha256(data).hexdigest().upper()
                 self.assertEqual(actual, expected)

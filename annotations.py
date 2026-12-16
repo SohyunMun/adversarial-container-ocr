@@ -19,7 +19,7 @@ class AnnotationRows(list):
 
 
 class LabeledImageRows(list):
-    """Valid input pairs and preflight exclusions for annotated evaluation."""
+    """Annotation 평가에 사용할 유효 입력 쌍과 사전 검사 제외 항목을 담습니다."""
 
     def __init__(self, rows=(), issues=(), unavailable=()):
         super().__init__(rows)

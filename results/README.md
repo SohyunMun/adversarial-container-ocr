@@ -25,7 +25,7 @@
 
 ## 일반 영문 문자열 CPU Smoke Test
 
-`synthetic_training_summary.json`, `synthetic_training_summary.csv`, `figures/synthetic_training.png`는 일반 영문 합성 문자열 24/8/8 분할에서 수행한 2 epoch CPU Smoke Test입니다. 학습·검증·테스트 코드 경로의 기본 동작 확인이며, 충분한 학습 규모의 비교 실험이나 컨테이너 OCR 연구 결과가 아닙니다. 입력 문자열과 가중치가 아닌 공개 요약만 추적합니다. 별도 실험 worktree의 더 큰 학습 결과는 이 연구 결과와 합치지 않습니다.
+`synthetic_training_summary.json`, `synthetic_training_summary.csv`, `figures/synthetic_training.png`는 일반 영문 합성 문자열 24/8/8 분할에서 수행한 2 epoch CPU Smoke Test입니다. 학습·검증·테스트 코드 경로의 기본 동작 확인이며, 충분한 학습 규모의 비교 실험이나 컨테이너 OCR 연구 결과가 아닙니다. 입력 문자열과 가중치가 아닌 공개 요약만 추적합니다. 별도의 규모별 OCR 실험 자료는 이 저장소의 대표 강건성 연구 결과와 구분합니다.
 
 ## 평가 재생성
 

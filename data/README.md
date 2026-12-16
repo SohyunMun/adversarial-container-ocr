@@ -20,7 +20,7 @@ python prepare_dataset.py --image-root "local-data/images" --label-root "local-d
 
 ## Manifest 입력
 
-문자 인식 평가용 CSV에는 `image,reference`가 필요합니다. 선택 항목인 `split` 열을 넣으면 Train·Validation·Test 간 동일 경로·문자열 중복을 검사합니다.
+문자 인식 평가용 CSV에는 `image,reference`가 필요합니다. 선택 항목인 `split` 열은 경로가 서로 다른 분할에 반복되는지 확인하는 데 사용합니다.
 
 ```csv
 image,reference,split
@@ -31,6 +31,8 @@ images/sample.jpg,ABCU1234567,test
 python prepare_dataset.py --manifest "local-data/evaluation.csv" --data-kind approved_local_data
 ```
 
-경로·Annotation 유효성 검사는 파일 경로·라벨 규칙을 확인합니다. 동일 경로·문자열 검사나 파일 해시 비교만으로 재인코딩된 이미지 중복을 모두 찾을 수 없고, 환자·촬영 단위 독립성도 보장하지 않습니다. 분할은 사용자가 관리하고 분할 기준을 별도로 기록해야 합니다.
+Manifest 검증은 파일 경로를 절대 경로로 정규화한 뒤 대소문자를 구분하지 않는 경로 key를 기준으로 중복 행과 분할 간 동일 경로를 검사합니다. 정답 문자열 중복이나 이미지 콘텐츠 해시는 검사하지 않습니다. 따라서 파일명이 다른 동일 영상이나 재인코딩된 영상을 찾지 못할 수 있으며, 파일 경로 검사만으로 촬영 단위 또는 표본 독립성을 입증하지 않습니다. 데이터 분할과 기준은 사용자가 관리하고 별도로 기록해야 합니다.
+
+이미지·JSON 디렉터리 입력에서는 중복 파일명에 경고를 표시하지만 이미지 콘텐츠를 비교하지 않습니다. 일반 OCR 합성 학습에서 별도로 사용하는 문자열·이미지 해시 검증은 이 Manifest 검증 기능과 다른 코드 경로입니다.
 
 검증 산출물에는 로컬 입력 경로나 파일명이 들어갈 수 있으므로 `outputs/dataset_validation/`에 생성된 JSON·CSV를 원격에 올리지 마세요. 요약과 제외된 표본 수뿐 아니라 `image_error`, `invalid_annotation`, `image_missing`, `label_missing` 등 상태별 수를 함께 살펴보세요.
